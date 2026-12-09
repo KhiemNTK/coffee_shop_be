@@ -1,5 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { INVOICE_REFUNDS_SQL } from '../../common/prisma/invoice-refunds.query';
+import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
   ConflictException,
@@ -11,6 +12,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { Prisma, ServeStatus, SessionStatus } from '@prisma/client';
+import { ThrottlerStorage } from '@nestjs/throttler';
 import {
   PRISMA_SERVICE_TOKEN,
   type ExtendedPrismaClient,
@@ -23,12 +25,19 @@ import {
 import {
   RECOMMENDATION_MIN_SUPPORT as MIN_PAIR_SUPPORT,
   RECOMMENDATION_PAIRS_PER_ANCHOR as MAX_PAIRS_PER_ANCHOR,
+  RECOMMENDATION_GEMINI_CANDIDATE_LIMIT,
   RECOMMENDATION_LIMIT as MAX_RECOMMENDATIONS,
 } from '../../common/consts/recommendations';
 import { rankRecommendationCandidates } from './recommendation-ranking';
+import {
+  GeminiProductRecommendationsService,
+  type RecommendationProductContext,
+} from './gemini-product-recommendations.service';
 
 const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const TRAINING_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+const GEMINI_IP_LIMIT = 5;
+const GEMINI_IP_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 type Variant = 'CONTROL' | 'TREATMENT';
 type ExperimentRow = {
@@ -50,6 +59,10 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(PRISMA_SERVICE_TOKEN)
     private readonly prisma: ExtendedPrismaClient,
+    private readonly gemini: GeminiProductRecommendationsService,
+    private readonly config: ConfigService,
+    @Inject(ThrottlerStorage)
+    private readonly throttleStorage: ThrottlerStorage,
   ) {}
 
   onModuleInit() {
@@ -147,10 +160,10 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  async recommendOnline({
-    clientRequestId,
-    menuItemIds,
-  }: RecommendOnlineItemsDto) {
+  async recommendOnline(
+    { clientRequestId, menuItemIds }: RecommendOnlineItemsDto,
+    ipAddress?: string,
+  ) {
     const basketHash = createHash('sha256')
       .update(JSON.stringify([...menuItemIds].sort()))
       .digest('hex');
@@ -170,26 +183,108 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    let shouldCallGemini = false;
+    let candidatePool: string[] = [];
     if (!exposure) {
-      const existingOrder = await this.prisma.onlineOrderRequest.findUnique({
-        where: { clientRequestId },
-        select: { id: true },
-      });
-      if (existingOrder) {
-        throw new ConflictException(
-          'Recommendations must be requested before checkout.',
-        );
-      }
-      const variant: Variant =
-        createHash('sha256').update(clientRequestId).digest()[0] % 2 === 0
-          ? 'CONTROL'
-          : 'TREATMENT';
-      const candidateIds =
-        variant === 'TREATMENT' ? await this.pickCandidates(menuItemIds) : [];
+      const assignment = createHmac(
+        'sha256',
+        this.config.getOrThrow<string>('JWT_SECRET'),
+      )
+        .update(`recommendation-variant:${clientRequestId}`)
+        .digest()[0];
+      const variant: Variant = assignment % 2 === 0 ? 'CONTROL' : 'TREATMENT';
+      const geminiEnabled = this.gemini.isEnabled();
+      candidatePool =
+        variant === 'TREATMENT'
+          ? await this.pickCandidates(
+              menuItemIds,
+              geminiEnabled
+                ? RECOMMENDATION_GEMINI_CANDIDATE_LIMIT
+                : MAX_RECOMMENDATIONS,
+            )
+          : [];
+      const fallbackIds = candidatePool.slice(0, MAX_RECOMMENDATIONS);
       try {
-        exposure = await this.prisma.recommendationExposure.create({
-          data: { clientRequestId, basketHash, variant, candidateIds },
-        });
+        if (geminiEnabled && variant === 'TREATMENT' && candidatePool.length) {
+          const withinIpLimit = await this.reserveGeminiIpBudget(ipAddress);
+          const utcStart = new Date();
+          utcStart.setUTCHours(0, 0, 0, 0);
+          const reservation = await this.prisma.$transaction(
+            async (tx) => {
+              await tx.$queryRaw`
+                SELECT pg_advisory_xact_lock(182746, 2)
+              `;
+              const existing = await tx.recommendationExposure.findUnique({
+                where: { clientRequestId },
+              });
+              if (existing) {
+                if (existing.basketHash !== basketHash) {
+                  throw new ConflictException(
+                    'Use a new client request ID after changing the cart.',
+                  );
+                }
+                return { exposure: existing, shouldCallGemini: false };
+              }
+
+              const existingOrder = await tx.onlineOrderRequest.findUnique({
+                where: { clientRequestId },
+                select: { id: true },
+              });
+              if (existingOrder) {
+                throw new ConflictException(
+                  'Recommendations must be requested before checkout.',
+                );
+              }
+
+              const usedCalls = await tx.recommendationExposure.count({
+                where: {
+                  geminiStatus: { in: ['ATTEMPTED', 'USED'] },
+                  createdAt: { gte: utcStart },
+                },
+              });
+              const reserveGeminiCall =
+                withinIpLimit && usedCalls < this.gemini.dailyRequestLimit();
+              const exposure = await tx.recommendationExposure.create({
+                data: {
+                  clientRequestId,
+                  basketHash,
+                  variant,
+                  candidateIds: fallbackIds,
+                  geminiStatus: reserveGeminiCall
+                    ? 'ATTEMPTED'
+                    : 'NOT_ATTEMPTED',
+                },
+              });
+              return {
+                exposure,
+                shouldCallGemini: reserveGeminiCall,
+              };
+            },
+            { maxWait: 5_000, timeout: 10_000 },
+          );
+          exposure = reservation.exposure;
+          shouldCallGemini = reservation.shouldCallGemini;
+        } else {
+          const existingOrder = await this.prisma.onlineOrderRequest.findUnique(
+            {
+              where: { clientRequestId },
+              select: { id: true },
+            },
+          );
+          if (existingOrder) {
+            throw new ConflictException(
+              'Recommendations must be requested before checkout.',
+            );
+          }
+          exposure = await this.prisma.recommendationExposure.create({
+            data: {
+              clientRequestId,
+              basketHash,
+              variant,
+              candidateIds: fallbackIds,
+            },
+          });
+        }
       } catch (error) {
         if (
           !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -208,12 +303,65 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    if (shouldCallGemini && exposure) {
+      try {
+        const context = await this.recommendationContext([
+          ...menuItemIds,
+          ...candidatePool,
+        ]);
+        const byId = new Map(context.map((item) => [item.id, item] as const));
+        const basket = menuItemIds.flatMap((id) => {
+          const item = byId.get(id);
+          return item ? [item] : [];
+        });
+        const candidates = candidatePool.flatMap((id, index) => {
+          const item = byId.get(id);
+          return item ? [{ ...item, coPurchaseRank: index + 1 }] : [];
+        });
+        if (
+          basket.length === menuItemIds.length &&
+          candidates.length === candidatePool.length
+        ) {
+          const selectedIds = await this.gemini.choose(basket, candidates);
+          if (selectedIds?.length) {
+            exposure = await this.prisma.recommendationExposure.update({
+              where: { clientRequestId },
+              data: { candidateIds: selectedIds, geminiStatus: 'USED' },
+            });
+          }
+        }
+      } catch {
+        this.logger.warn(
+          'Gemini recommendation processing failed; deterministic recommendations will be used.',
+        );
+      }
+    }
+
     return {
       variant: exposure.variant,
+      source: exposure.geminiStatus === 'USED' ? 'GEMINI' : 'MARKET_BASKET',
       recommendations: await this.currentSuggestions(
         this.readCandidateIds(exposure.candidateIds),
       ),
     };
+  }
+
+  private async reserveGeminiIpBudget(ipAddress?: string) {
+    if (!ipAddress) return false;
+    const ipHash = createHmac(
+      'sha256',
+      this.config.getOrThrow<string>('JWT_SECRET'),
+    )
+      .update(`recommendation-ip:${ipAddress}`)
+      .digest('hex');
+    const usage = await this.throttleStorage.increment(
+      `gemini-recommendation-ip:${ipHash}`,
+      GEMINI_IP_WINDOW_MS,
+      GEMINI_IP_LIMIT,
+      1_000,
+      'gemini-recommendation-ip',
+    );
+    return usage.totalHits <= GEMINI_IP_LIMIT && !usage.isBlocked;
   }
 
   async recommendPos(sessionId: string) {
@@ -319,7 +467,10 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async pickCandidates(menuItemIds: string[]) {
+  private async pickCandidates(
+    menuItemIds: string[],
+    limit = MAX_RECOMMENDATIONS,
+  ) {
     if (!menuItemIds.length) return [];
     const pairs = await this.prisma.menuItemRecommendationPair.findMany({
       where: {
@@ -336,7 +487,37 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
     const outOfStock = await this.outOfStockCandidates([...availableIds]);
     return rankedIds
       .filter((id) => availableIds.has(id) && !outOfStock.has(id))
-      .slice(0, MAX_RECOMMENDATIONS);
+      .slice(0, limit);
+  }
+
+  private async recommendationContext(
+    ids: string[],
+  ): Promise<RecommendationProductContext[]> {
+    const items = await this.prisma.menuItem.findMany({
+      where: { ...PUBLIC_MENU_WHERE, id: { in: ids } },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        category: { select: { name: true } },
+      },
+    });
+    const byId = new Map(items.map((item) => [item.id, item] as const));
+    return [...new Set(ids)].flatMap((id) => {
+      const item = byId.get(id);
+      return item
+        ? [
+            {
+              id,
+              name: item.name.slice(0, 100),
+              category: item.category.name.slice(0, 80),
+              ...(item.description
+                ? { description: item.description.slice(0, 200) }
+                : {}),
+            },
+          ]
+        : [];
+    });
   }
 
   private availableItems(

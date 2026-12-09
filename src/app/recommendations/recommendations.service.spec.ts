@@ -1,15 +1,47 @@
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+import { ConflictException, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { Logger } from '@nestjs/common';
 import { RecommendationsService } from './recommendations.service';
 import {
   PUBLIC_MENU_SELECT,
   PUBLIC_MENU_WHERE,
 } from '../menu/public-menu-query';
 
+const disabledGemini = {
+  isEnabled: () => false,
+  dailyRequestLimit: () => 20,
+  choose: () => Promise.resolve(null),
+} as never;
+const JWT_SECRET = 'recommendation-unit-test-secret';
+const testConfig = new ConfigService({ JWT_SECRET });
+const createService = (
+  prisma: unknown,
+  gemini: unknown = disabledGemini,
+  throttleStorage = {
+    increment: jest.fn().mockResolvedValue({ totalHits: 1, isBlocked: false }),
+  },
+) =>
+  new RecommendationsService(
+    prisma as never,
+    gemini as never,
+    testConfig,
+    throttleStorage,
+  );
+const clientFor = (variant: 'CONTROL' | 'TREATMENT') => {
+  while (true) {
+    const id = randomUUID();
+    const assignment = createHmac('sha256', JWT_SECRET)
+      .update(`recommendation-variant:${id}`)
+      .digest()[0];
+    if ((assignment % 2 === 0 ? 'CONTROL' : 'TREATMENT') === variant) return id;
+  }
+};
+
 describe('Recommendation public contract', () => {
   it('preserves the stack of a background failure for the production logger', async () => {
     jest.useFakeTimers();
-    const service = new RecommendationsService({} as never);
+    const service = createService({});
     const error = new Error('Refresh unavailable');
     const refresh = jest
       .spyOn(service, 'refreshPairs')
@@ -67,7 +99,7 @@ describe('Recommendation public contract', () => {
       menuItem: { findMany: jest.fn().mockResolvedValue([item]) },
       menuItemIngredient: { findMany: jest.fn().mockResolvedValue([]) },
     };
-    const service = new RecommendationsService(prisma as never);
+    const service = createService(prisma);
     expect(await service.recommendPos('session')).toEqual({
       recommendations: [
         {
@@ -146,9 +178,7 @@ describe('Recommendation available stock', () => {
         findMany: jest.fn().mockResolvedValue(ingredients),
       },
     };
-    const result = await new RecommendationsService(
-      prisma as never,
-    ).recommendPos('session');
+    const result = await createService(prisma).recommendPos('session');
     expect(result.recommendations.map((value) => value.id)).toEqual([
       'next',
       'untracked',
@@ -170,10 +200,144 @@ describe('Recommendation available stock', () => {
         findMany: jest.fn().mockResolvedValue([ingredient('anchor', '1', '1')]),
       },
     };
-    const result = await new RecommendationsService(
-      prisma as never,
-    ).recommendOnline({ clientRequestId: 'request', menuItemIds: ['anchor'] });
-    expect(result).toEqual({ variant: 'TREATMENT', recommendations: [] });
+    const result = await createService(prisma).recommendOnline({
+      clientRequestId: 'request',
+      menuItemIds: ['anchor'],
+    });
+    expect(result).toEqual({
+      variant: 'TREATMENT',
+      source: 'MARKET_BASKET',
+      recommendations: [],
+    });
+  });
+});
+
+describe('Online recommendation exposure concurrency', () => {
+  const onlineItem = (id: string) => ({
+    id,
+    name: id,
+    price: new Prisma.Decimal(10_000),
+    description: null,
+  });
+  const basketHash = createHash('sha256')
+    .update(JSON.stringify(['anchor']))
+    .digest('hex');
+
+  it('rejects a concurrent request ID replayed with another basket', async () => {
+    const clientRequestId = clientFor('TREATMENT');
+    const existing = {
+      clientRequestId,
+      basketHash: 'f'.repeat(64),
+      variant: 'TREATMENT',
+      candidateIds: ['candidate'],
+      geminiStatus: 'NOT_ATTEMPTED',
+    };
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      onlineOrderRequest: { findUnique: jest.fn() },
+      recommendationExposure: {
+        findUnique: jest.fn().mockResolvedValue(existing),
+        create: jest.fn(),
+        count: jest.fn(),
+      },
+    };
+    const prisma = {
+      menuItem: {
+        findMany: jest.fn((args: { where: { id: { in: string[] } } }) =>
+          Promise.resolve([onlineItem(args.where.id.in[0])]),
+        ),
+      },
+      menuItemRecommendationPair: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ candidateId: 'candidate', support: 5 }]),
+      },
+      menuItemIngredient: { findMany: jest.fn().mockResolvedValue([]) },
+      recommendationExposure: { findUnique: jest.fn().mockResolvedValue(null) },
+      $transaction: jest.fn((callback) => callback(tx)),
+    };
+    const gemini = {
+      isEnabled: () => true,
+      dailyRequestLimit: () => 20,
+      choose: jest.fn(),
+    };
+    const storage = {
+      increment: jest
+        .fn()
+        .mockResolvedValue({ totalHits: 1, isBlocked: false }),
+    };
+
+    await expect(
+      createService(prisma, gemini as never, storage).recommendOnline(
+        { clientRequestId, menuItemIds: ['anchor'] },
+        '203.0.113.10',
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.recommendationExposure.create).not.toHaveBeenCalled();
+    expect(gemini.choose).not.toHaveBeenCalled();
+  });
+
+  it('keeps the deterministic fallback when the IP budget is exhausted', async () => {
+    const clientRequestId = clientFor('TREATMENT');
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      onlineOrderRequest: { findUnique: jest.fn().mockResolvedValue(null) },
+      recommendationExposure: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        count: jest.fn().mockResolvedValue(0),
+        create: jest.fn((args: { data: Record<string, unknown> }) =>
+          Promise.resolve(args.data),
+        ),
+      },
+    };
+    const prisma = {
+      menuItem: {
+        findMany: jest.fn((args: { where: { id: { in: string[] } } }) =>
+          Promise.resolve([onlineItem(args.where.id.in[0])]),
+        ),
+      },
+      menuItemRecommendationPair: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ candidateId: 'candidate', support: 5 }]),
+      },
+      menuItemIngredient: { findMany: jest.fn().mockResolvedValue([]) },
+      recommendationExposure: { findUnique: jest.fn().mockResolvedValue(null) },
+      $transaction: jest.fn((callback) => callback(tx)),
+    };
+    const gemini = {
+      isEnabled: () => true,
+      dailyRequestLimit: () => 20,
+      choose: jest.fn(),
+    };
+    const storage = {
+      increment: jest.fn().mockResolvedValue({ totalHits: 6, isBlocked: true }),
+    };
+
+    const result = await createService(prisma, gemini, storage).recommendOnline(
+      { clientRequestId, menuItemIds: ['anchor'] },
+      '203.0.113.10',
+    );
+
+    expect(tx.recommendationExposure.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        candidateIds: ['candidate'],
+        geminiStatus: 'NOT_ATTEMPTED',
+      }),
+    });
+    expect(result).toMatchObject({
+      variant: 'TREATMENT',
+      source: 'MARKET_BASKET',
+    });
+    expect(gemini.choose).not.toHaveBeenCalled();
+    expect(storage.increment.mock.calls[0]?.[0]).not.toContain('203.0.113.10');
+    expect(storage.increment).toHaveBeenCalledWith(
+      expect.stringContaining('gemini-recommendation-ip:'),
+      24 * 60 * 60 * 1000,
+      5,
+      1_000,
+      'gemini-recommendation-ip',
+    );
   });
 });
 
@@ -194,7 +358,7 @@ describe('Recommendation refund semantics', () => {
         (callback: (client: typeof tx) => Promise<boolean>) => callback(tx),
       ),
     };
-    const service = new RecommendationsService(prisma as never);
+    const service = createService(prisma);
 
     expect(await service.refreshPairs(true)).toBe(true);
 
@@ -221,7 +385,7 @@ describe('Recommendation refund semantics', () => {
         },
       ]),
     };
-    const service = new RecommendationsService(prisma as never);
+    const service = createService(prisma);
     const report = await service.getExperiment(
       new Date(Date.now() - 60_000),
       new Date(),
@@ -285,7 +449,7 @@ describe('Recommendation refund semantics', () => {
         },
       ]),
     };
-    const service = new RecommendationsService(prisma as never);
+    const service = createService(prisma);
     const report = await service.getExperiment(
       new Date(Date.now() - 60_000),
       new Date(),

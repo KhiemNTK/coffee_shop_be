@@ -1,8 +1,10 @@
 # AI Activation And Evaluation
 
-Optional manager analysis runs in the existing backend/BullMQ worker. Gemini
-never blocks POS checkout or public recommendations and never executes business
-mutations. Keep `AI_INSIGHTS_ENABLED=false` until acceptance is complete.
+Optional manager analysis runs in the existing backend/BullMQ worker and never
+executes business mutations. Customer-facing Gemini recommendations run inline
+in the public recommendation request, with a five-second timeout and deterministic
+Market Basket fallback. Keep both AI feature flags disabled until acceptance is
+complete.
 Use the [single-VPS runbook](../README.md) for deployment, not a separate release path.
 
 ## Configuration And API
@@ -12,6 +14,13 @@ Configure backend-only `GEMINI_API_KEY`, `GEMINI_MODEL`, `REDIS_URL` and
 Review provider billing/data policy with the operator; the flag is not consent
 by itself. Use a model in [the supported list](../../src/common/consts/business-insights.ts).
 See [.env.example](../../.env.example) for timeout, output and daily limits.
+
+Online product recommendations additionally require
+`AI_PRODUCT_RECOMMENDATIONS_ENABLED=true`. They use only public menu text and
+send no customer identifier to Gemini. Gemini is called only for Treatment
+requests, with a global daily limit and a five-request rolling 24-hour limit per
+hashed client IP; Redis is required so the per-IP limit is shared across backend
+instances. The feature remains off unless explicitly enabled.
 
 Defaults: 15-second provider timeout, 20 admitted requests and 20 provider calls
 per UTC day (separate budgets), 3,000 output tokens and seven-day private history.

@@ -78,6 +78,7 @@ export const EnvironmentSchema = z
       .default('menu-images'),
     REDIS_URL: z.url().optional(),
     AI_INSIGHTS_ENABLED: BooleanEnvSchema.default(false),
+    AI_PRODUCT_RECOMMENDATIONS_ENABLED: BooleanEnvSchema.default(false),
     GEMINI_API_KEY: OptionalCredentialSchema,
     GEMINI_MODEL: optionalBlank(z.enum(BUSINESS_INSIGHT_MODELS)),
     GEMINI_DATA_POLICY_ACKNOWLEDGED: BooleanEnvSchema.default(false),
@@ -88,6 +89,12 @@ export const EnvironmentSchema = z
       .max(30_000)
       .default(15_000),
     GEMINI_DAILY_REQUEST_LIMIT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(20),
+    GEMINI_RECOMMENDATION_DAILY_REQUEST_LIMIT: z.coerce
       .number()
       .int()
       .min(1)
@@ -300,6 +307,17 @@ export function validateEnvironment(raw: Record<string, unknown>) {
   ) {
     throw new Error(
       'AI insights require Redis, Gemini credentials/model and explicit data-policy acknowledgement.',
+    );
+  }
+  if (
+    environment.AI_PRODUCT_RECOMMENDATIONS_ENABLED &&
+    (!environment.GEMINI_API_KEY ||
+      !environment.GEMINI_MODEL ||
+      !environment.REDIS_URL ||
+      !environment.GEMINI_DATA_POLICY_ACKNOWLEDGED)
+  ) {
+    throw new Error(
+      'AI product recommendations require Redis, Gemini credentials/model and explicit data-policy acknowledgement.',
     );
   }
   if (environment.ONLINE_PICKUP_SLOT_CAPACITY) {

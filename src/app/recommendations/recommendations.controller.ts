@@ -8,9 +8,11 @@ import {
   Param,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import { PermissionKeys } from '../../common/consts/permission-keys';
 import { IDDto } from '../../common/dto/param.dto';
 import { RequirePermissions } from '../authorization/authorization.decorator';
@@ -31,8 +33,11 @@ export class RecommendationsController {
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   @Throttle({ default: { limit: 15, ttl: 60_000 } })
-  recommendOnline(@Body() dto: RecommendOnlineItemsDto) {
-    return this.recommendations.recommendOnline(dto);
+  recommendOnline(
+    @Body() dto: RecommendOnlineItemsDto,
+    @Req() request: Request,
+  ) {
+    return this.recommendations.recommendOnline(dto, request.ip);
   }
 
   @Get('pos/:id')

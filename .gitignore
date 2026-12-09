@@ -80,3 +80,4 @@ generated
 .agents/
 # Local plans and working notes; shared runbooks stay under deploy/.
 /docs/*
+*.drawio

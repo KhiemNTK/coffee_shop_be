@@ -767,6 +767,12 @@ enum BusinessInsightStatus {
   FAILED
 }
 
+enum RecommendationGeminiStatus {
+  NOT_ATTEMPTED
+  ATTEMPTED
+  USED
+}
+
 model BusinessInsight {
   id                String                @id @db.VarChar(64)
   employeeId        String
@@ -1364,9 +1370,11 @@ model RecommendationExposure {
   basketHash      String   @db.VarChar(64)
   variant         String   @db.VarChar(16)
   candidateIds    Json     @default("[]")
+  geminiStatus    RecommendationGeminiStatus @default(NOT_ATTEMPTED)
   createdAt       DateTime @default(now())
 
   @@index([createdAt])
+  @@index([geminiStatus, createdAt])
 }
 
 model OrderItem {

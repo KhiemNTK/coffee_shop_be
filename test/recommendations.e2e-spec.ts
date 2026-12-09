@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
@@ -258,11 +258,13 @@ describe('Online item recommendations (e2e)', () => {
     const clientFor = (treatment: boolean) => {
       while (true) {
         const id = randomUUID();
-        if (
-          (createHash('sha256').update(id).digest()[0] % 2 === 1) ===
-          treatment
+        const assignment = createHmac(
+          'sha256',
+          app.get(ConfigService).getOrThrow<string>('JWT_SECRET'),
         )
-          return id;
+          .update(`recommendation-variant:${id}`)
+          .digest()[0];
+        if ((assignment % 2 === 1) === treatment) return id;
       }
     };
     const treatment = clientFor(true);
@@ -304,6 +306,7 @@ describe('Online item recommendations (e2e)', () => {
       .expect(200);
     expect(controlResponse.body.data).toEqual({
       variant: 'CONTROL',
+      source: 'MARKET_BASKET',
       recommendations: [],
     });
 

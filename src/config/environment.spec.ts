@@ -181,6 +181,25 @@ describe('validateEnvironment', () => {
     ).toThrow();
   });
 
+  it('requires shared Redis rate limiting before enabling public Gemini recommendations', () => {
+    const configured = {
+      DATABASE_URL: 'postgresql://localhost/test',
+      AI_PRODUCT_RECOMMENDATIONS_ENABLED: 'true',
+      GEMINI_API_KEY: 'fake-api-key-at-least-20-characters',
+      GEMINI_MODEL: 'gemini-3.5-flash-lite',
+      GEMINI_DATA_POLICY_ACKNOWLEDGED: 'true',
+    };
+    expect(() => validateEnvironment(configured)).toThrow(
+      'AI product recommendations require Redis',
+    );
+    expect(
+      validateEnvironment({
+        ...configured,
+        REDIS_URL: 'redis://localhost:6379',
+      }).AI_PRODUCT_RECOMMENDATIONS_ENABLED,
+    ).toBe(true);
+  });
+
   it.each(['gemini-fixture', 'gemini-3.1-flash-image', '../outside-endpoint'])(
     'rejects unsupported AI model %s',
     (model) => {
