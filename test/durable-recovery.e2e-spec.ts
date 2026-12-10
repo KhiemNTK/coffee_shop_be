@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ConfigService } from '@nestjs/config';
 import { OutboxEventStatus } from '@prisma/client';
-import type { Job } from 'bullmq';
+import type { Job, Queue } from 'bullmq';
 import { DomainEventBusService } from '../src/app/durable/domain-event-bus.service';
 import { OutboxDispatcherService } from '../src/app/durable/outbox-dispatcher.service';
 import { OutboxService } from '../src/app/durable/outbox.service';
@@ -256,13 +256,20 @@ describe('Durable recovery (dedicated PostgreSQL and Redis)', () => {
       .mockResolvedValue(undefined);
     unsubscribe.push(bus.on(event.eventName, listener));
     await dispatcher.drainOnce();
-    let pending = await waitForStatus(event.id, OutboxEventStatus.PENDING);
+    const pending = await waitForStatus(event.id, OutboxEventStatus.PENDING);
     expect(pending.attempts).toBe(0);
     expect(pending.availableAt.getTime()).toBeGreaterThan(Date.now() + 20_000);
-    await sleep(100);
-    pending = await prisma.outboxEvent.update({
+    const { queue } = dispatcher as unknown as {
+      queue: Pick<Queue, 'getJobState'>;
+    };
+    for (let attempt = 0; attempt < 70; attempt++) {
+      if ((await queue.getJobState(event.id)) === 'completed') break;
+      await sleep(25);
+    }
+    expect(await queue.getJobState(event.id)).toBe('completed');
+    await prisma.outboxEvent.update({
       where: { id: event.id },
-      data: { availableAt: new Date() },
+      data: { availableAt: new Date(0) },
     });
     await dispatcher.drainOnce();
     expect(

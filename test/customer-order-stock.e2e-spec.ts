@@ -229,7 +229,12 @@ describe('Customer orders and ingredient commitments (PostgreSQL)', () => {
         },
       });
       await prisma.printJob.deleteMany({
-        where: { kitchenTicket: { orderSessionId: { in: sessionIds } } },
+        where: {
+          OR: [
+            { kitchenTicket: { orderSessionId: { in: sessionIds } } },
+            { invoiceId: { in: invoiceIds } },
+          ],
+        },
       });
       await prisma.inventoryWaste.deleteMany({
         where: { orderItemId: { in: itemIds } },

@@ -183,7 +183,7 @@ describe('Position and print reliability (isolated PostgreSQL)', () => {
       printing.enqueueKitchenTicket(tx as never, {
         deviceId,
         kitchenTicketId: ticketId,
-        availableAt: new Date(Date.now() - 1000),
+        availableAt: new Date(0),
         payload: {
           items: [{ orderItemId: itemId, name: 'Test coffee', quantity: 1 }],
         },
@@ -280,7 +280,14 @@ describe('Position and print reliability (isolated PostgreSQL)', () => {
     await expect(
       printing.completeJob(deviceId, job.id, claim.leaseToken),
     ).rejects.toBeInstanceOf(ConflictException);
-    await printing.retryJob(job.id, actorId, {});
+    const retried = await printing.retryJob(job.id, actorId, {});
+    expect(retried.status).toBe(PrintJobStatus.PENDING);
+    // Claim eligibility uses PostgreSQL time, which can lag the app clock.
+    await base.$executeRaw`
+      UPDATE "PrintJob"
+      SET "availableAt" = CURRENT_TIMESTAMP - INTERVAL '1 second'
+      WHERE id = ${job.id}
+    `;
     const next = (await printing.claimJobs(device(), { limit: 1 })).jobs[0];
     expect(next.leaseToken).not.toBe(claim.leaseToken);
     await printing.completeJob(deviceId, job.id, next.leaseToken);
@@ -443,6 +450,7 @@ describe('Position and print reliability (isolated PostgreSQL)', () => {
       printing.enqueueKitchenTicket(tx as never, {
         deviceId,
         kitchenTicketId: ticket.id,
+        availableAt: new Date(0),
         payload: {
           orderSessionId: session.id,
           tableName: table?.name ?? null,

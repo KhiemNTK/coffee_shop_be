@@ -89,7 +89,12 @@ describe('Online item recommendations (e2e)', () => {
     prisma = module.get(PrismaService);
     recommendations = module.get(RecommendationsService);
     prefix = module.get(ConfigService).get<string>('APP_PREFIX', '/api/v1');
+    // The test refreshes the pairs explicitly from its purchase fixtures.
+    const startup = jest
+      .spyOn(recommendations, 'onModuleInit')
+      .mockImplementationOnce(() => {});
     await app.init();
+    startup.mockRestore();
 
     ids.position = (
       await prisma.position.create({

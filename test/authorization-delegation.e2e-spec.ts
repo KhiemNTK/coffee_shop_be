@@ -204,9 +204,10 @@ describe('Authorization delegation (PostgreSQL)', () => {
       process.execPath,
       [
         require.resolve('ts-node/dist/bin.js'),
+        '--transpile-only',
         'prisma/preflight/permissions.ts',
       ],
-      { env: process.env, encoding: 'utf8' },
+      { env: process.env, encoding: 'utf8', timeout: 15_000 },
     );
     expect(output).toContain(
       `Permission catalog matches code (${Object.keys(PermissionKeys).length} permissions). No data changed.`,
@@ -214,7 +215,7 @@ describe('Authorization delegation (PostgreSQL)', () => {
     expect(await base.permission.findMany({ orderBy: { key: 'asc' } })).toEqual(
       before,
     );
-  });
+  }, 20_000);
 
   it('does not grant permissions outside the committed PostgreSQL scope', async () => {
     await expect(

@@ -142,7 +142,9 @@
   "pnpm": {
     "overrides": {
       "@prisma/config@6.19.3>deepmerge-ts": "8.0.0",
+      "@prisma/config@6.19.3>effect": "3.22.1",
       "express@5>body-parser": "2.4.0",
+      "exceljs@4.4.0>unzipper": "0.12.5",
       "@nestjs/platform-express@11>multer": "2.5.0"
     },
     "onlyBuiltDependencies": [

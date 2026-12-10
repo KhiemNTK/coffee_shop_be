@@ -63,7 +63,17 @@ describe('Stock reservation migration rehearsal (PostgreSQL)', () => {
           await tx.$executeRaw`INSERT INTO "InventoryCategory" (id, name, "updatedAt") VALUES ('category', 'Ingredients', NOW())`;
           await tx.$executeRaw`INSERT INTO "InventoryItem" (id, name, "categoryId", "unitId", stock, "updatedAt") VALUES ('stock', 'Milk', 'category', 'unit', ${stock}::numeric, NOW())`;
           await tx.$executeRaw`INSERT INTO "OrderSession" (id, "employeeId", "sessionStatus", "updatedAt") VALUES ('session', 'actor', 'COMPLETED', NOW())`;
-          await tx.$executeRaw`INSERT INTO "OnlineOrderRequest" (id, "clientRequestId", "requestHash", "pickupName", "phoneNumber", "quotedSubtotal", status, "orderSessionId", "expiresAt", "reviewedAt", "reviewedById") VALUES ('request', 'client', ${'0'.repeat(64)}, 'Fixture pickup', '0901234567', 30000, 'ACCEPTED', 'session', NOW() + INTERVAL '30 minutes', NOW(), 'actor')`;
+          await tx.$executeRaw`
+            INSERT INTO "OnlineOrderRequest" (
+              id, "clientRequestId", "requestHash", "pickupName", "phoneNumber",
+              "quotedSubtotal", "quotedTotal", status, "orderSessionId", "expiresAt",
+              "reviewedAt", "reviewedById"
+            ) VALUES (
+              'request', 'client', ${'0'.repeat(64)}, 'Fixture pickup', '0901234567',
+              30000, 30000, 'ACCEPTED', 'session', NOW() + INTERVAL '30 minutes',
+              NOW(), 'actor'
+            )
+          `;
           await tx.$executeRaw`INSERT INTO "OrderItem" (id, quantity, "priceAtTime", "orderSessionId", "menuItemId", "recipeSnapshottedAt", "isPaid", "invoiceId", "updatedAt") VALUES ('snapshotted', 2, 30000, 'session', 'menu', NOW(), true, 'invoice', NOW()), ('legacy', 1, 30000, 'session', 'legacy-menu', NULL, true, 'invoice', NOW())`;
           await tx.$executeRaw`INSERT INTO "OrderItemRecipeIngredient" ("orderItemId", "inventoryItemId", "quantityPerItem") VALUES ('snapshotted', 'stock', 0.6)`;
           await tx.$executeRaw`INSERT INTO "MenuItemIngredient" ("menuItemId", "inventoryItemId", quantity) VALUES ('menu', 'stock', 0.9), ('legacy-menu', 'stock', 0.2)`;

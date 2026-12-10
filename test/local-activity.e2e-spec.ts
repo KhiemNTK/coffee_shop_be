@@ -63,7 +63,7 @@ describe('Local activity import (isolated PostgreSQL)', () => {
       before,
     );
     const conflict = await db.fund.create({
-      data: { name: 'Quy thu ngan 02', type: 'CASH' },
+      data: { name: 'Quỹ thu ngân 02', type: 'CASH' },
     });
     await expect(seedActivity(db, options, true)).rejects.toThrow();
     expect(await db.employee.count()).toBe(0);
