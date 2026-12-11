@@ -32,6 +32,7 @@ import {
   PRISMA_SERVICE_TOKEN,
 } from '../../common/prisma/prisma.service';
 import { assertActiveEmployee } from '../../common/prisma/employee.util';
+import { UNRESOLVED_PAYMENT_ATTEMPT_STATUSES } from '../../common/consts/payment-attempt-statuses';
 import { ORDER_EVENTS } from './events/order.events';
 import { OrderPolicyService } from './order-policy.service';
 import type {
@@ -396,7 +397,29 @@ export class OrdersService {
   async getSessionById(id: string) {
     const session = await this.prisma.orderSession.findUnique({
       where: { id },
-      include: this.orderSessionInclude,
+      include: {
+        ...this.orderSessionInclude,
+        orderItems: {
+          ...this.orderSessionInclude.orderItems,
+          include: {
+            ...this.orderSessionInclude.orderItems.include,
+            invoice: {
+              select: {
+                invoiceNumber: true,
+                paymentStatus: true,
+                paymentAttempts: {
+                  where: {
+                    status: { in: UNRESOLVED_PAYMENT_ATTEMPT_STATUSES },
+                  },
+                  orderBy: { createdAt: 'desc' },
+                  take: 1,
+                  select: { provider: true },
+                },
+              },
+            },
+          },
+        },
+      },
     });
 
     if (!session) {
