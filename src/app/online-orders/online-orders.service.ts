@@ -166,15 +166,17 @@ export class OnlineOrdersService {
       menuItemId: item.menuItemId,
       quantity: item.quantity,
     }));
-    const canFulfill = await this.inventoryConsumption.canFulfill(
-      this.prisma,
-      planned.flatMap((item) =>
-        item.recipe.map((ingredient) => ({
-          inventoryItemId: ingredient.inventoryItemId,
-          quantity: ingredient.quantityPerItem.mul(item.quantity),
+    const { canFulfill, limits } =
+      await this.inventoryConsumption.checkBasketAvailability(
+        this.prisma,
+        planned.map((item) => ({
+          quantity: item.quantity,
+          recipe: item.recipe.map((ingredient) => ({
+            inventoryItemId: ingredient.inventoryItemId,
+            quantity: ingredient.quantityPerItem,
+          })),
         })),
-      ),
-    );
+      );
     return {
       canFulfill,
       reason: canFulfill ? null : 'INVENTORY_INSUFFICIENT_STOCK',
@@ -185,11 +187,12 @@ export class OnlineOrdersService {
         )
         .toFixed(2),
       items: planned.map(
-        ({ menuItemId, quantity, unitPrice, selectedOptions }) => ({
+        ({ menuItemId, quantity, unitPrice, selectedOptions }, index) => ({
           menuItemId,
           quantity,
           unitPrice: unitPrice.toFixed(2),
           selectedOptions,
+          maxQuantity: limits[index],
         }),
       ),
     };
