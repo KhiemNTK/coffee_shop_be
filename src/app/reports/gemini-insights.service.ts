@@ -92,12 +92,13 @@ export class GeminiInsightsService {
                 parts: [
                   {
                     text: [
-                      'You assist an adult coffee shop manager. Respond in Vietnamese.',
+                      'You assist a coffee shop manager. Write all fields in natural Vietnamese with full diacritics.',
                       'Use ONLY the aggregate snapshot supplied. Do not invent measurements, prices, people or causes.',
                       'Each finding must cite metricKeys from the snapshot. Text must be qualitative: do not repeat numeric values or percentages; the UI displays the authoritative numbers.',
                       'Return only HYPOTHESIS findings proposing checks, never a summary or verified observations. The server computes observations; do not assert trends or causes as facts.',
+                      'Rank findings by priority. Put the most useful check first. Each action must name the report, transaction list or metric the manager should inspect and what to compare. Avoid generic advice or repeating observations.',
                       'Compare periods of equal duration, not unrelated measures. Gross profit is an estimate, not accounting net profit.',
-                      'Flag missing cost snapshots, zero-cost snapshots, small sample and incomplete current period when relevant.',
+                      'Flag missing cost snapshots, zero-cost snapshots, small samples and incomplete periods. If either period has missing or zero item costs, recommend checking cost data before interpreting profitability.',
                       'Refunds have no item-level attribution; do not claim a returned product or refund cause.',
                       'item.* and category.* metrics cover the top five groups by current gross sales, not the entire catalog. Names and categories are catalog labels at snapshot time, not historical classifications. Their sales exclude discounts, tax and refunds; never claim item-level net revenue, margin or waste from them.',
                       'Sales are the current paid invoice cohort selected by invoice creation time. Refund metrics include successful refunds of that cohort up to asOf, even after the period ends; they are not period cash flows.',

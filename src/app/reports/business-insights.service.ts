@@ -501,7 +501,10 @@ export class BusinessInsightsService
       job = latest;
     }
     const legacyCompleted =
-      state === 'completed' && job.data.promptVersion === 'business-finance-v2';
+      state === 'completed' &&
+      ['business-finance-v2', 'business-finance-v3'].includes(
+        job.data.promptVersion,
+      );
     const obsolete =
       job.data.promptVersion !== BUSINESS_INSIGHT_PROMPT_VERSION &&
       !legacyCompleted;

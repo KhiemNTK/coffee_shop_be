@@ -13,15 +13,19 @@ describe('business insight evaluation cases', () => {
       expect(
         result.findings.every((finding) => finding.kind === 'OBSERVATION'),
       ).toBe(true);
-      const receipts = result.findings.find((finding) =>
-        finding.metricKeys.includes('netReceipts'),
-      );
+      if (scenario.id === 'no-sales') {
+        expect(result.summary).toBe('Kỳ này chưa có hóa đơn đã thanh toán.');
+        expect(result.findings.map((finding) => finding.metricKeys)).toEqual([
+          ['paidInvoiceCount'],
+        ]);
+        return;
+      }
       const direction = {
-        up: 'cao hon',
-        down: 'thap hon',
-        flat: 'khong thay doi',
+        up: 'tăng so với',
+        down: 'giảm so với',
+        flat: 'không thay đổi',
       };
-      expect(receipts?.detail).toContain(direction[scenario.receiptDirection]);
+      expect(result.summary).toContain(direction[scenario.receiptDirection]);
       expect(
         result.findings.some((finding) =>
           finding.metricKeys.includes('estimatedGrossProfit'),

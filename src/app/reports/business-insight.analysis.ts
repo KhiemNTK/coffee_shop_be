@@ -5,6 +5,17 @@ import type {
   BusinessInsightSuggestions,
 } from '../../common/types';
 
+type Metric = BusinessInsightSnapshot['metrics'][number];
+const change = (metric: Metric) =>
+  new Prisma.Decimal(metric.value).minus(metric.previousValue);
+
+function comparison(metric: Metric) {
+  const direction = change(metric).comparedTo(0);
+  if (direction > 0) return 'tăng so với kỳ so sánh';
+  if (direction < 0) return 'giảm so với kỳ so sánh';
+  return 'không thay đổi so với kỳ so sánh';
+}
+
 export function buildBusinessInsightAnalysis(
   snapshot: BusinessInsightSnapshot,
   suggestions?: BusinessInsightSuggestions,
@@ -12,58 +23,100 @@ export function buildBusinessInsightAnalysis(
   const metrics = new Map(
     snapshot.metrics.map((metric) => [metric.key, metric]),
   );
-  const findings: BusinessInsightAnalysis['findings'] = [];
-  for (const key of [
-    'netReceipts',
-    'paidInvoiceCount',
-    'estimatedGrossProfit',
-  ]) {
-    const metric = metrics.get(key);
-    if (!metric) continue;
-    const comparison = new Prisma.Decimal(metric.value).comparedTo(
-      metric.previousValue,
-    );
-    findings.push({
-      title: metric.label,
-      kind: 'OBSERVATION',
-      detail: `${metric.label} ${comparison > 0 ? 'cao hon' : comparison < 0 ? 'thap hon' : 'khong thay doi so voi'} ky so sanh.`,
-      metricKeys: [key],
-      action: 'Doi chieu so lieu va gioi han du lieu truoc khi quyet dinh.',
-    });
-  }
+  const invoices = metrics.get('paidInvoiceCount');
   const limitations = [
-    'Doanh so nhom theo ngay tao hoa don; hoan tien cua nhom duoc tinh den luc snapshot, khong phai dong tien trong ky.',
-    'Hao hut nhom theo ngay ghi nhan. Loi nhuan gop la uoc tinh, khong phai loi nhuan rong ke toan.',
+    'Doanh số theo ngày tạo hóa đơn. Tiền hoàn được tính đến lúc chốt số liệu, kể cả khoản hoàn sau khi kỳ kết thúc.',
+    'Hao hụt theo ngày ghi nhận. Lợi nhuận gộp là số ước tính trước chi phí vận hành.',
   ];
+
+  if (invoices && new Prisma.Decimal(invoices.value).isZero()) {
+    return {
+      summary: 'Kỳ này chưa có hóa đơn đã thanh toán.',
+      findings: [
+        {
+          title: 'Hóa đơn đã thanh toán',
+          kind: 'OBSERVATION',
+          detail: 'Số hóa đơn đã thanh toán trong kỳ bằng 0.',
+          metricKeys: [invoices.key],
+          action:
+            'Chọn một ngày đã kết thúc hoặc một khoảng có giao dịch để so sánh.',
+        },
+      ],
+      limitations,
+    };
+  }
+
+  const receipts = metrics.get('netReceipts');
   const sold = metrics.get('soldItemCount');
   const costed = metrics.get('itemsWithCostSnapshot');
   const zeroCost = metrics.get('zeroCostSnapshotCount');
-  if (
-    !sold ||
-    !costed ||
-    !zeroCost ||
-    new Prisma.Decimal(costed.value).lt(sold.value) ||
-    new Prisma.Decimal(costed.previousValue).lt(sold.previousValue) ||
-    new Prisma.Decimal(zeroCost.value).gt(0) ||
-    new Prisma.Decimal(zeroCost.previousValue).gt(0)
-  ) {
+  const costsReliable =
+    sold &&
+    costed &&
+    zeroCost &&
+    new Prisma.Decimal(costed.value).gte(sold.value) &&
+    new Prisma.Decimal(costed.previousValue).gte(sold.previousValue) &&
+    new Prisma.Decimal(zeroCost.value).isZero() &&
+    new Prisma.Decimal(zeroCost.previousValue).isZero();
+  if (!costsReliable)
     limitations.push(
-      'Snapshot chi phi thieu hoac bang khong; khong ket luan ve hieu qua loi nhuan.',
+      'Dữ liệu chi phí còn thiếu hoặc có giá trị bằng 0. Cần kiểm tra trước khi đánh giá lợi nhuận.',
     );
-    const index = findings.findIndex((finding) =>
-      finding.metricKeys.includes('estimatedGrossProfit'),
-    );
-    if (index >= 0) findings.splice(index, 1);
+
+  const profit = costsReliable
+    ? metrics.get('estimatedGrossProfit')
+    : undefined;
+  const refunds = metrics.get('refundAmount');
+  const discounts = metrics.get('discountAmount');
+  const supporting = [invoices, refunds, discounts, profit].filter(
+    (metric): metric is Metric => Boolean(metric),
+  );
+  const summary = receipts
+    ? `Thực thu sau hoàn tiền ${comparison(receipts)}.`
+    : 'Đã tổng hợp số liệu của kỳ báo cáo.';
+  const findings: BusinessInsightAnalysis['findings'] = [];
+  if (receipts) {
+    findings.push({
+      title: 'Thực thu sau hoàn tiền',
+      kind: 'OBSERVATION',
+      detail:
+        'Số hóa đơn, giảm giá và tiền hoàn giúp tách thay đổi về lượng đơn khỏi thay đổi về số tiền thực thu.',
+      metricKeys: [receipts.key, ...supporting.map((metric) => metric.key)],
+      action:
+        refunds && change(refunds).gt(0)
+          ? 'Mở danh sách giao dịch hoàn tiền thành công và đối chiếu với hóa đơn trong kỳ.'
+          : 'Mở báo cáo doanh số theo ngày hoặc giờ và kiểm tra khung giờ có số hóa đơn thay đổi.',
+    });
   }
-  if (!suggestions)
-    limitations.push(
-      'Chua co gia thuyet AI; cac quan sat khong xac nhan nguyen nhan.',
+
+  let largestChange: Metric | undefined;
+  for (const metric of snapshot.metrics) {
+    if (
+      !metric.key.startsWith('category.') ||
+      !metric.key.endsWith('.sales') ||
+      change(metric).isZero()
+    )
+      continue;
+    if (!largestChange || change(metric).abs().gt(change(largestChange).abs()))
+      largestChange = metric;
+  }
+  if (largestChange) {
+    const quantity = metrics.get(
+      largestChange.key.replace(/\.sales$/, '.quantity'),
     );
+    findings.push({
+      title: 'Danh mục cần xem trước',
+      kind: 'OBSERVATION',
+      detail: `Doanh số trước giảm giá của danh mục dưới đây ${comparison(largestChange)}. Đây là mức biến động lớn nhất trong các danh mục có trong bảng chi tiết.`,
+      metricKeys: [largestChange.key, ...(quantity ? [quantity.key] : [])],
+      action:
+        'Đối chiếu số lượng bán và giá bán theo món trong danh mục ở hai kỳ.',
+    });
+  }
+
   return {
-    summary: suggestions
-      ? 'Quan sat do he thong tinh tu snapshot. Gia thuyet AI chua duoc kiem chung; can quan ly doi chieu.'
-      : 'Chi hien thi quan sat tu so lieu he thong; chua co gia thuyet AI.',
-    findings: [...findings, ...(suggestions?.findings ?? [])],
+    summary,
+    findings: [...findings, ...(suggestions?.findings ?? [])].slice(0, 3),
     limitations: [...limitations, ...(suggestions?.limitations ?? [])],
   };
 }

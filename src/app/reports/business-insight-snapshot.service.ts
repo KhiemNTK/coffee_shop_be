@@ -30,23 +30,23 @@ export class BusinessInsightSnapshotService {
         const prior = await queryProfitability(tx, previous, asOf);
         const breakdown = await queryInsightBreakdown(tx, period, previous);
         const definitions = [
-          ['paidInvoiceCount', 'Hoa don da thanh toan', 'COUNT'],
-          ['grossSales', 'Doanh so truoc giam gia', 'VND'],
-          ['discountAmount', 'Giam gia', 'VND'],
-          ['refundCount', 'Giao dich hoan tien thanh cong', 'COUNT'],
-          ['refundAmount', 'Tien da hoan', 'VND'],
-          ['netReceipts', 'Thuc thu sau hoan tien', 'VND'],
+          ['paidInvoiceCount', 'Hóa đơn đã thanh toán', 'COUNT'],
+          ['grossSales', 'Doanh số trước giảm giá', 'VND'],
+          ['discountAmount', 'Giảm giá', 'VND'],
+          ['refundCount', 'Giao dịch hoàn tiền thành công', 'COUNT'],
+          ['refundAmount', 'Tiền đã hoàn', 'VND'],
+          ['netReceipts', 'Thực thu sau hoàn tiền', 'VND'],
           [
             'estimatedNetSalesExTax',
-            'Doanh thu thuan uoc tinh chua VAT',
+            'Doanh thu thuần ước tính chưa VAT',
             'VND',
           ],
-          ['ingredientCost', 'Chi phi nguyen lieu da che bien', 'VND'],
-          ['wasteCost', 'Chi phi hao hut', 'VND'],
-          ['estimatedGrossProfit', 'Loi nhuan gop uoc tinh', 'VND'],
-          ['soldItemCount', 'So dong mon da ban', 'COUNT'],
-          ['itemsWithCostSnapshot', 'Dong mon co snapshot chi phi', 'COUNT'],
-          ['zeroCostSnapshotCount', 'Snapshot co chi phi bang khong', 'COUNT'],
+          ['ingredientCost', 'Chi phí nguyên liệu đã chế biến', 'VND'],
+          ['wasteCost', 'Chi phí hao hụt', 'VND'],
+          ['estimatedGrossProfit', 'Lợi nhuận gộp ước tính', 'VND'],
+          ['soldItemCount', 'Số dòng món đã bán', 'COUNT'],
+          ['itemsWithCostSnapshot', 'Dòng món có dữ liệu chi phí', 'COUNT'],
+          ['zeroCostSnapshotCount', 'Dòng món có chi phí bằng 0', 'COUNT'],
         ] as const;
         return {
           schemaVersion: 2,

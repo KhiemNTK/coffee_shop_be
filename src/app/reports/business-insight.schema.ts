@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const BUSINESS_INSIGHT_PROMPT_VERSION = 'business-finance-v3';
+export const BUSINESS_INSIGHT_PROMPT_VERSION = 'business-finance-v4';
 export const BUSINESS_INSIGHT_RETENTION_DAYS = 7;
 export const BUSINESS_INSIGHT_MAX_RANGE_DAYS = 31;
 

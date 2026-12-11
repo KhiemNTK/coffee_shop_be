@@ -64,13 +64,12 @@ const snapshot: BusinessInsightSnapshot = {
 };
 
 describe('deterministic business observations', () => {
-  it('computes increase, equality and negative profit without floating-point rounding', () => {
+  it('computes the receipts trend without floating-point rounding', () => {
     const result = buildBusinessInsightAnalysis(snapshot);
-    expect(result.findings.map((finding) => finding.detail)).toEqual([
-      'Thuc thu cao hon ky so sanh.',
-      'Hoa don khong thay doi so voi ky so sanh.',
-      'Loi nhuan gop thap hon ky so sanh.',
-    ]);
+    expect(result.summary).toBe(
+      'Thực thu sau hoàn tiền tăng so với kỳ so sánh.',
+    );
+    expect(result.findings[0].metricKeys).toContain('estimatedGrossProfit');
     expect(
       result.findings.every((finding) => finding.kind === 'OBSERVATION'),
     ).toBe(true);
@@ -97,7 +96,7 @@ describe('deterministic business observations', () => {
         ),
       ).toBe(false);
       expect(result.limitations.join(' ')).toContain(
-        'Snapshot chi phi thieu hoac bang khong',
+        'Dữ liệu chi phí còn thiếu hoặc có giá trị bằng 0',
       );
     },
   );
@@ -116,8 +115,59 @@ describe('deterministic business observations', () => {
       limitations: ['Chua xac nhan nguyen nhan.'],
     });
     expect(result.summary).not.toContain('nhu cau');
-    expect(result.findings[0].detail).toBe('Thuc thu cao hon ky so sanh.');
+    expect(result.summary).toBe(
+      'Thực thu sau hoàn tiền tăng so với kỳ so sánh.',
+    );
     expect(result.findings.at(-1)?.kind).toBe('HYPOTHESIS');
     expect(BusinessInsightAnalysisSchema.safeParse(result).success).toBe(true);
+  });
+
+  it('collapses an empty period to one observation with a next step', () => {
+    const result = buildBusinessInsightAnalysis({
+      ...snapshot,
+      metrics: snapshot.metrics.map((metric) =>
+        metric.key === 'paidInvoiceCount' ? { ...metric, value: '0' } : metric,
+      ),
+    });
+    expect(result.summary).toBe('Kỳ này chưa có hóa đơn đã thanh toán.');
+    expect(result.findings.map((finding) => finding.metricKeys)).toEqual([
+      ['paidInvoiceCount'],
+    ]);
+    expect(BusinessInsightAnalysisSchema.safeParse(result).success).toBe(true);
+  });
+
+  it('uses the largest absolute category sales change and its quantity evidence', () => {
+    const result = buildBusinessInsightAnalysis({
+      ...snapshot,
+      metrics: [
+        ...snapshot.metrics,
+        {
+          key: 'category.tea.sales',
+          label: 'Trà',
+          unit: 'VND',
+          value: '90',
+          previousValue: '100',
+        },
+        {
+          key: 'category.coffee.sales',
+          label: 'Cà phê',
+          unit: 'VND',
+          value: '50',
+          previousValue: '100',
+        },
+        {
+          key: 'category.coffee.quantity',
+          label: 'Cà phê',
+          unit: 'COUNT',
+          value: '2',
+          previousValue: '4',
+        },
+      ],
+    });
+    expect(result.findings[1]).toMatchObject({
+      kind: 'OBSERVATION',
+      metricKeys: ['category.coffee.sales', 'category.coffee.quantity'],
+    });
+    expect(result.findings[1].detail).toContain('giảm so với kỳ so sánh');
   });
 });

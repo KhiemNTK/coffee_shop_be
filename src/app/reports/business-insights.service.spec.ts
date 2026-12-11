@@ -398,9 +398,7 @@ describe('BusinessInsightsService', () => {
     await expect(service.process(created)).resolves.toMatchObject({
       snapshot,
       analysis: {
-        findings: [
-          { kind: 'OBSERVATION', detail: 'Hoa don thap hon ky so sanh.' },
-        ],
+        findings: [{ kind: 'OBSERVATION', metricKeys: ['paidInvoiceCount'] }],
       },
     });
     expect(snapshots.capture).not.toHaveBeenCalled();
