@@ -4,6 +4,7 @@ import {
   Injectable,
   OnApplicationShutdown,
   OnModuleInit,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -14,6 +15,7 @@ import {
 } from '../../common/prisma/prisma.service';
 import { PasswordHashService } from '../../common/utils/password-hash/password-hash.service';
 import { MailTemplate } from '../../common/utils/mail-util/mail-util.const';
+import { isProductionSmtpDisabled } from '../../common/utils/mail-util/mail-util.module';
 import { MailUtilService } from '../../common/utils/mail-util/mail-util.service';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password.dto';
 import { JWTToken } from './consts/jwt.const';
@@ -58,6 +60,14 @@ export class PasswordResetService
   }
 
   async requestReset({ email, phoneNumber }: ForgotPasswordDto) {
+    if (isProductionSmtpDisabled(this.configService)) {
+      throw new ServiceUnavailableException({
+        code: 'PASSWORD_RESET_EMAIL_UNAVAILABLE',
+        message:
+          'Password reset by email is unavailable. Contact your manager.',
+      });
+    }
+
     const employee = await this.prisma.employee.findFirst({
       where: {
         isActive: true,
@@ -102,6 +112,8 @@ export class PasswordResetService
   }
 
   private async sendResetEmail(payload: unknown) {
+    if (isProductionSmtpDisabled(this.configService)) return;
+
     const { resetTokenId } = ResetEmailSchema.parse(payload);
     const token = await this.prisma.passwordResetToken.findUnique({
       where: { id: resetTokenId },

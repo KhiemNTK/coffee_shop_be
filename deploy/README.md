@@ -16,7 +16,8 @@ the production stack exposes neither PostgreSQL nor Redis.
 | `APP_DOMAIN`, `SHOP_*`            | Set the public hostname and actual store identity; configure DNS.              |
 | `DB_*`, `DATABASE_URL`            | Use service hostname `postgres`, port 5432 and a bounded connection limit.     |
 | `REDIS_PASSWORD`, `REDIS_URL`     | Use service hostname `redis`, authentication and persistent data.              |
-| JWT/refresh/reorder secrets, SMTP | Supply distinct strong secrets and real mail settings privately.               |
+| JWT/refresh/reorder secrets       | Supply distinct strong secrets privately.                                      |
+| SMTP                              | Optional. Set all five `MAIL_*` connection fields to enable staff password reset by email. |
 | Turnstile and Google              | Match frontend origins/public IDs; keep provider secrets backend-only.         |
 | `METRICS_TOKEN`                   | Set a strong scraper token, or explicitly disable metrics.                     |
 | Optional providers                | Leave payment/Telegram/Supabase/Gemini disabled until configured and accepted. |

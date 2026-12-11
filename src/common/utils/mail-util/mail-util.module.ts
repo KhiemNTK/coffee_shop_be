@@ -4,6 +4,16 @@ import { ConfigService } from '@nestjs/config';
 import { join } from 'path';
 import { MailUtilService } from './mail-util.service';
 
+export function isProductionSmtpDisabled(config: ConfigService) {
+  return (
+    (config.get<string>('NODE_ENV') ?? process.env.NODE_ENV) === 'production' &&
+    (!config.get<number>('MAIL_PORT') ||
+      ['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS', 'MAIL_FROM'].some(
+        (key) => !config.get<string>(key)?.trim(),
+      ))
+  );
+}
+
 export function smtpTransportOptions(config: ConfigService) {
   const port = config.get<number>('MAIL_PORT');
   return {
@@ -25,7 +35,7 @@ export function smtpTransportOptions(config: ConfigService) {
 export async function createMailOptions(config: ConfigService) {
   const nodeEnvironment =
     config.get<string>('NODE_ENV') ?? process.env.NODE_ENV;
-  if (nodeEnvironment === 'test') {
+  if (nodeEnvironment === 'test' || isProductionSmtpDisabled(config)) {
     return { transport: { jsonTransport: true } };
   }
 

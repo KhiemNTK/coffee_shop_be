@@ -213,7 +213,7 @@ export const EnvironmentSchema = z
     THROTTLE_TTL: z.coerce.number().int().positive().default(60000),
     THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
     MAIL_HOST: z.string().optional(),
-    MAIL_PORT: z.coerce.number().int().positive().optional(),
+    MAIL_PORT: optionalBlank(z.coerce.number().int().positive()),
     MAIL_USER: z.string().optional(),
     MAIL_PASS: z.string().optional(),
     MAIL_FROM: z.string().optional(),
@@ -436,11 +436,6 @@ export function validateEnvironment(raw: Record<string, unknown>) {
     'TURNSTILE_SECRET_KEY',
     'ONLINE_REORDER_SECRET',
     'PASSWORD_RESET_URL',
-    'MAIL_HOST',
-    'MAIL_PORT',
-    'MAIL_USER',
-    'MAIL_PASS',
-    'MAIL_FROM',
   ] as const;
   const missing = required.filter((key) => !raw[key]);
   if (missing.length > 0) {

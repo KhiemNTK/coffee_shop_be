@@ -59,11 +59,6 @@ services:
       ONLINE_REORDER_SECRET: smoke-reorder-key-only-for-isolated-container-tests
       TURNSTILE_SECRET_KEY: smoke-turnstile-key-only-for-isolated-container-tests
       METRICS_TOKEN: smoke-metrics-key-only-for-isolated-container-tests
-      MAIL_HOST: localhost
-      MAIL_PORT: '587'
-      MAIL_USER: smoke@example.com
-      MAIL_PASS: smoke-smtp-key-only-for-isolated-container-tests
-      MAIL_FROM: smoke@example.com
       VNPAY_TMN_CODE: SMOKEPOS
       VNPAY_HASH_SECRET: smoke-vnpay-key-only-for-isolated-container-tests
       VNPAY_PAYMENT_URL: https://pay.vnpay.vn/vpcpay.html

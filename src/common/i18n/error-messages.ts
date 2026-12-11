@@ -178,6 +178,8 @@ const codedMessages: Readonly<Record<string, string>> = {
   ONLINE_INTAKE_PAUSED: 'Quán đang tạm dừng nhận đơn mới.',
   ONLINE_INTAKE_CHANGED:
     'Trạng thái nhận đơn đã được người khác cập nhật. Làm mới trước khi thao tác tiếp.',
+  PASSWORD_RESET_EMAIL_UNAVAILABLE:
+    'Chức năng đặt lại mật khẩu qua email hiện không khả dụng. Vui lòng liên hệ quản lý.',
   RATE_LIMIT_UNAVAILABLE:
     'Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau.',
   ONLINE_ASAP_CLOSED:
