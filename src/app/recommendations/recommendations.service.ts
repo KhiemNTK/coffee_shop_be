@@ -212,7 +212,10 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
           const reservation = await this.prisma.$transaction(
             async (tx) => {
               await tx.$queryRaw`
-                SELECT pg_advisory_xact_lock(182746, 2)
+                WITH advisory_lock AS MATERIALIZED (
+                  SELECT pg_advisory_xact_lock(182746, 2)
+                )
+                SELECT TRUE AS locked FROM advisory_lock
               `;
               const existing = await tx.recommendationExposure.findUnique({
                 where: { clientRequestId },
@@ -342,6 +345,7 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
       source: exposure.geminiStatus === 'USED' ? 'GEMINI' : 'MARKET_BASKET',
       recommendations: await this.currentSuggestions(
         this.readCandidateIds(exposure.candidateIds),
+        menuItemIds,
       ),
     };
   }
@@ -385,6 +389,7 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
     return {
       recommendations: await this.currentSuggestions(
         await this.pickCandidates(itemIds),
+        itemIds,
       ),
     };
   }
@@ -533,7 +538,10 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async currentSuggestions(candidateIds: string[]) {
+  private async currentSuggestions(
+    candidateIds: string[],
+    anchorIds: string[],
+  ) {
     if (!candidateIds.length) return [];
     const available = await this.prisma.menuItem.findMany({
       where: { ...PUBLIC_MENU_WHERE, id: { in: candidateIds } },
@@ -542,11 +550,46 @@ export class RecommendationsService implements OnModuleInit, OnModuleDestroy {
     const outOfStock = await this.outOfStockCandidates(
       available.map((item) => item.id),
     );
+    const availableCandidateIds = available
+      .filter((item) => !outOfStock.has(item.id))
+      .map((item) => item.id);
+    const pairs = availableCandidateIds.length
+      ? await this.prisma.menuItemRecommendationPair.findMany({
+          where: {
+            anchorId: { in: anchorIds },
+            candidateId: { in: availableCandidateIds },
+          },
+          select: {
+            candidateId: true,
+            anchor: { select: { name: true } },
+          },
+          orderBy: [{ support: 'desc' }, { anchorId: 'asc' }],
+        })
+      : [];
+    const reasonByCandidate = new Map<
+      string,
+      { type: 'CO_PURCHASE'; itemName: string }
+    >();
+    for (const pair of pairs) {
+      if (!reasonByCandidate.has(pair.candidateId)) {
+        reasonByCandidate.set(pair.candidateId, {
+          type: 'CO_PURCHASE',
+          itemName: pair.anchor.name,
+        });
+      }
+    }
     const byId = new Map(available.map((item) => [item.id, item] as const));
     return candidateIds.flatMap((id) => {
       const item = byId.get(id);
       return item && !outOfStock.has(id)
-        ? [{ ...item, menuItemId: id, price: item.price.toFixed(2) }]
+        ? [
+            {
+              ...item,
+              menuItemId: id,
+              price: item.price.toFixed(2),
+              reason: reasonByCandidate.get(id) ?? null,
+            },
+          ]
         : [];
     });
   }
