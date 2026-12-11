@@ -463,4 +463,36 @@ describe('InventoryConsumptionService', () => {
       ]),
     ).toBe(false);
   });
+
+  it('only reports individual basket limits that are supported by available stock', async () => {
+    tx.inventoryItem.findMany.mockResolvedValue([
+      {
+        id: 'milk',
+        stock: new Prisma.Decimal('0.5'),
+        reservedStock: new Prisma.Decimal('0.2'),
+      },
+    ]);
+    const recipe = [
+      { inventoryItemId: 'milk', quantity: new Prisma.Decimal('0.2') },
+    ];
+    await expect(
+      service.checkBasketAvailability(tx as never, [
+        { quantity: 1, recipe },
+        { quantity: 1, recipe },
+      ]),
+    ).resolves.toEqual({ canFulfill: false, limits: [undefined, undefined] });
+    expect(tx.inventoryItem.findMany).toHaveBeenCalledTimes(1);
+
+    await expect(
+      service.checkBasketAvailability(tx as never, [
+        { quantity: 3, recipe },
+        {
+          quantity: 1,
+          recipe: [
+            { inventoryItemId: 'missing', quantity: new Prisma.Decimal(1) },
+          ],
+        },
+      ]),
+    ).resolves.toEqual({ canFulfill: false, limits: [1, 0] });
+  });
 });

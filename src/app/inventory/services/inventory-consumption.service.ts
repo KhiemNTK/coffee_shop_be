@@ -19,7 +19,46 @@ export class InventoryConsumptionService {
     requirements: InventoryRequirement[],
   ) {
     const totals = this.totalRequirements(requirements);
-    if (!totals.size) return true;
+    const available = await this.availableQuantities(client, totals);
+    return this.coversRequirements(totals, available);
+  }
+
+  async checkBasketAvailability(
+    client: Pick<ExtendedPrismaTransactionClient, 'inventoryItem'>,
+    lines: { quantity: number; recipe: InventoryRequirement[] }[],
+  ) {
+    const totals = this.totalRequirements(
+      lines.flatMap(({ quantity, recipe }) =>
+        recipe.map((ingredient) => ({
+          inventoryItemId: ingredient.inventoryItemId,
+          quantity: ingredient.quantity.mul(quantity),
+        })),
+      ),
+    );
+    const available = await this.availableQuantities(client, totals);
+    const canFulfill = this.coversRequirements(totals, available);
+    const limits = canFulfill
+      ? []
+      : lines.map(({ quantity, recipe }) => {
+          let max = quantity;
+          for (const [id, perItem] of this.totalRequirements(recipe)) {
+            if (perItem.lte(0)) continue;
+            const stock = available.get(id);
+            if (!stock || stock.lte(0)) return 0;
+            if (stock.lt(perItem.mul(max)))
+              max = stock.dividedToIntegerBy(perItem).toNumber();
+          }
+          // Only attribute a shortage the line has even on its own.
+          return max < quantity ? max : undefined;
+        });
+    return { canFulfill, limits };
+  }
+
+  private async availableQuantities(
+    client: Pick<ExtendedPrismaTransactionClient, 'inventoryItem'>,
+    totals: Map<string, Prisma.Decimal>,
+  ) {
+    if (!totals.size) return new Map<string, Prisma.Decimal>();
     const items = await client.inventoryItem.findMany({
       where: {
         id: { in: [...totals.keys()] },
@@ -29,11 +68,17 @@ export class InventoryConsumptionService {
       },
       select: { id: true, stock: true, reservedStock: true },
     });
-    return (
-      items.length === totals.size &&
-      items.every((item) =>
-        item.stock.minus(item.reservedStock).gte(totals.get(item.id)!),
-      )
+    return new Map(
+      items.map((item) => [item.id, item.stock.minus(item.reservedStock)]),
+    );
+  }
+
+  private coversRequirements(
+    totals: Map<string, Prisma.Decimal>,
+    available: Map<string, Prisma.Decimal>,
+  ) {
+    return [...totals].every(
+      ([id, required]) => available.get(id)?.gte(required) === true,
     );
   }
 
