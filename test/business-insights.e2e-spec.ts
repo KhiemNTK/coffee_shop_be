@@ -24,6 +24,7 @@ import { BusinessInsightHistoryService } from '../src/app/reports/business-insig
 import { INSIGHT_REQUESTED } from '../src/app/reports/business-insight-history.service';
 import { queryInsightBreakdown } from '../src/app/reports/business-insight-breakdown.query';
 import { buildBusinessInsightAnalysis } from '../src/app/reports/business-insight.analysis';
+import { BUSINESS_INSIGHT_PROMPT_VERSION } from '../src/app/reports/business-insight.schema';
 import type { ExtendedPrismaTransactionClient } from '../src/common/types';
 import { OutboxService } from '../src/app/durable/outbox.service';
 import { DomainEventBusService } from '../src/app/durable/domain-event-bus.service';
@@ -610,7 +611,7 @@ describe('Business insights (PostgreSQL/Redis integration)', () => {
       timeZone: dto.timeZone,
       requestedAt: new Date().toISOString(),
       model: 'gemini-3.5-flash-lite',
-      promptVersion: 'business-finance-v3',
+      promptVersion: BUSINESS_INSIGHT_PROMPT_VERSION,
     };
     const broken = new BusinessInsightHistoryService(
       prisma as unknown as ExtendedPrismaClient,
