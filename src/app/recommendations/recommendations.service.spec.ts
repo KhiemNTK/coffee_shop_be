@@ -92,8 +92,8 @@ describe('Recommendation public contract', () => {
       },
       menuItemRecommendationPair: {
         findMany: jest.fn().mockResolvedValue([
-          { candidateId: 'unavailable', support: 5 },
-          { candidateId: 'candidate', support: 3 },
+          { candidateId: 'unavailable', support: 5, anchor: { name: 'Latte' } },
+          { candidateId: 'candidate', support: 3, anchor: { name: 'Latte' } },
         ]),
       },
       menuItem: { findMany: jest.fn().mockResolvedValue([item]) },
@@ -106,6 +106,7 @@ describe('Recommendation public contract', () => {
           ...item,
           menuItemId: item.id,
           price: '12000.25',
+          reason: { type: 'CO_PURCHASE', itemName: 'Latte' },
         },
       ],
     });
@@ -159,11 +160,13 @@ describe('Recommendation available stock', () => {
         }),
       },
       menuItemRecommendationPair: {
-        findMany: jest
-          .fn()
-          .mockResolvedValue(
-            ids.map((candidateId, i) => ({ candidateId, support: 10 - i })),
-          ),
+        findMany: jest.fn().mockResolvedValue(
+          ids.map((candidateId, i) => ({
+            candidateId,
+            support: 10 - i,
+            anchor: { name: 'Latte' },
+          })),
+        ),
       },
       menuItem: {
         findMany: jest
@@ -250,7 +253,9 @@ describe('Online recommendation exposure concurrency', () => {
       menuItemRecommendationPair: {
         findMany: jest
           .fn()
-          .mockResolvedValue([{ candidateId: 'candidate', support: 5 }]),
+          .mockResolvedValue([
+            { candidateId: 'candidate', support: 5, anchor: { name: 'Latte' } },
+          ]),
       },
       menuItemIngredient: { findMany: jest.fn().mockResolvedValue([]) },
       recommendationExposure: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -299,7 +304,9 @@ describe('Online recommendation exposure concurrency', () => {
       menuItemRecommendationPair: {
         findMany: jest
           .fn()
-          .mockResolvedValue([{ candidateId: 'candidate', support: 5 }]),
+          .mockResolvedValue([
+            { candidateId: 'candidate', support: 5, anchor: { name: 'Latte' } },
+          ]),
       },
       menuItemIngredient: { findMany: jest.fn().mockResolvedValue([]) },
       recommendationExposure: { findUnique: jest.fn().mockResolvedValue(null) },

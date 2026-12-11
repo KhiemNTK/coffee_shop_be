@@ -72,7 +72,11 @@ describe('MenuImagesService', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('is off by default, reveals no credentials and does not query storage or DB', async () => {
-    service = new MenuImagesService(prisma as never, new ConfigService());
+    const emptyConfig = new ConfigService();
+    jest
+      .spyOn(emptyConfig, 'get')
+      .mockImplementation((_, fallback) => fallback);
+    service = new MenuImagesService(prisma as never, emptyConfig);
     expect(service.policy()).toEqual({
       enabled: false,
       maxBytes: MENU_IMAGE_MAX_BYTES,

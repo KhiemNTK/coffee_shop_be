@@ -10,7 +10,7 @@ import { DomainEventBusService } from '../durable/domain-event-bus.service';
 import { OutboxService } from '../durable/outbox.service';
 
 describe('PasswordResetService', () => {
-  const createFixture = () => {
+  const createFixture = (nodeEnv = 'test') => {
     const tx = {
       passwordResetToken: {
         updateMany: jest.fn(),
@@ -34,6 +34,7 @@ describe('PasswordResetService', () => {
       ),
     };
     const config = {
+      get: jest.fn((key: string) => (key === 'NODE_ENV' ? nodeEnv : undefined)),
       getOrThrow: jest
         .fn()
         .mockImplementation((key: string) =>
@@ -80,6 +81,19 @@ describe('PasswordResetService', () => {
       eventBus,
     };
   };
+
+  it('does not queue a reset when production has no SMTP configuration', async () => {
+    const { prisma, outbox, service } = createFixture('production');
+
+    await expect(
+      service.requestReset({ email: 'staff@example.com' }),
+    ).rejects.toMatchObject({
+      response: { code: 'PASSWORD_RESET_EMAIL_UNAVAILABLE' },
+      status: 503,
+    });
+    expect(prisma.employee.findFirst).not.toHaveBeenCalled();
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+  });
 
   it('returns the same response without creating a token for an unknown account', async () => {
     const { mail, prisma, service } = createFixture();
