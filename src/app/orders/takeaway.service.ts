@@ -256,6 +256,7 @@ export class TakeawayService {
         rating: true,
         comment: true,
         createdAt: true,
+        resolvedAt: true,
         invoice: { select: { invoiceNumber: true } },
       },
     });
