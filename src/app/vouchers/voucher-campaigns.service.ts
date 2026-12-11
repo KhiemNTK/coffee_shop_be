@@ -62,7 +62,7 @@ export class VoucherCampaignsService {
         where: { campaignId: id, source: 'CLAIM' },
       });
       const gifted = await tx.customerVoucher.count({
-        where: { campaignId: id, source: 'GIFT' },
+        where: { campaignId: id, source: { in: ['GIFT', 'DIRECT'] } },
       });
       const reserved = await tx.voucherRedemption.count({
         where: { customerVoucher: { campaignId: id }, status: 'RESERVED' },

@@ -23,6 +23,7 @@ import { readVoucherSnapshot } from '../../common/validation/voucher-snapshot.sc
 import { IdempotencyService } from '../durable/idempotency.service';
 import { PromotionCalculatorService } from '../promotions/services/promotion-calculator.service';
 import {
+  DirectCustomerVoucherDto,
   GetCustomerVouchersDto,
   GetVoucherGrantsDto,
   GiftCustomerVoucherDto,
@@ -68,31 +69,56 @@ export class VouchersService {
     return { customerId, voucherId: grant.id };
   }
 
+  findRecipients(email: string) {
+    return this.prisma.customer.findMany({
+      where: {
+        email: { equals: email, mode: 'insensitive' },
+        isActive: true,
+        deletedAt: null,
+      },
+      select: { id: true, email: true },
+      orderBy: { id: 'asc' },
+      take: 10,
+    });
+  }
+
   async gift(
     campaignId: string,
     employeeId: string,
-    dto: GiftCustomerVoucherDto,
+    dto: GiftCustomerVoucherDto | DirectCustomerVoucherDto,
   ) {
-    const sourceKey = `GIFT:${dto.sourceOrderId}`;
+    const target =
+      'customerId' in dto
+        ? { customerId: dto.customerId }
+        : { sourceOrderId: dto.sourceOrderId };
+    const source = 'customerId' in target ? 'DIRECT' : 'GIFT';
+    const sourceKey =
+      source === 'DIRECT'
+        ? `DIRECT:${target.customerId}`
+        : `GIFT:${target.sourceOrderId}`;
     try {
       return await this.idempotency.execute(
         {
           employeeId,
-          operation: 'voucher.gift',
+          operation: source === 'DIRECT' ? 'voucher.direct' : 'voucher.gift',
           key: dto.idempotencyKey,
           request: {
             campaignId,
-            sourceOrderId: dto.sourceOrderId,
+            ...target,
             reason: dto.reason,
           },
         },
         async (tx) => {
           await this.assertEmployee(tx, employeeId);
-          const order = await tx.onlineOrderRequest.findUnique({
-            where: { id: dto.sourceOrderId },
-            select: { customerId: true },
-          });
-          if (!order?.customerId)
+          const customerId =
+            target.customerId ??
+            (
+              await tx.onlineOrderRequest.findUnique({
+                where: { id: target.sourceOrderId },
+                select: { customerId: true },
+              })
+            )?.customerId;
+          if (!customerId)
             throw new BadRequestException(
               'An authenticated customer order is required.',
             );
@@ -104,27 +130,30 @@ export class VouchersService {
             return { customerId: replay.customerId, voucherId: replay.id };
           const grant = await this.issue(tx, {
             campaignId,
-            customerId: order.customerId,
-            source: 'GIFT',
+            customerId,
+            source,
             sourceKey,
-            sourceOrderId: dto.sourceOrderId,
+            sourceOrderId: target.sourceOrderId,
             issuedById: employeeId,
             reason: dto.reason,
           });
           await tx.actionLog.create({
             data: {
               employeeId,
-              actionType: 'CUSTOMER_VOUCHER_GIFTED',
+              actionType:
+                source === 'DIRECT'
+                  ? 'CUSTOMER_VOUCHER_DIRECT_ISSUED'
+                  : 'CUSTOMER_VOUCHER_GIFTED',
               details: {
                 voucherId: grant.id,
                 campaignId,
-                sourceOrderId: dto.sourceOrderId,
-                customerId: order.customerId,
+                ...target,
+                customerId,
                 reason: dto.reason,
               },
             },
           });
-          return { customerId: order.customerId, voucherId: grant.id };
+          return { customerId, voucherId: grant.id };
         },
       );
     } catch (error) {
@@ -479,7 +508,7 @@ export class VouchersService {
     data: {
       campaignId: string;
       customerId: string;
-      source: 'CLAIM' | 'GIFT';
+      source: 'CLAIM' | 'GIFT' | 'DIRECT';
       sourceKey: string;
       sourceOrderId?: string;
       issuedById?: string;
@@ -509,6 +538,7 @@ export class VouchersService {
         endDate: { gt: now },
         issuedCount: { lt: campaign.issuanceLimit },
         ...(data.source === 'CLAIM' ? { isPublic: true } : {}),
+        ...(data.source === 'DIRECT' ? { isPublic: false } : {}),
       },
       // Quota changes must not invalidate the observed configuration version.
       data: { issuedCount: { increment: 1 }, updatedAt: campaign.updatedAt },

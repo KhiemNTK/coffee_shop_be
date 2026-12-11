@@ -16,6 +16,8 @@ import { SkipAuth } from '../auth/auth.decorator';
 import { RequirePermissions } from '../authorization/authorization.decorator';
 import {
   CreateVoucherCampaignDto,
+  DirectCustomerVoucherDto,
+  FindVoucherRecipientsDto,
   GetPublicVoucherCampaignsDto,
   GetVoucherCampaignsDto,
   GetVoucherGrantsDto,
@@ -61,6 +63,24 @@ export class VoucherCampaignsController {
   @Header('Cache-Control', 'no-store')
   getGrants(@Param() { id }: IDDto, @Query() query: GetVoucherGrantsDto) {
     return this.vouchers.getGrants(id, query);
+  }
+
+  @Get('recipients')
+  @RequirePermissions(PermissionKeys.VOUCHERS_ISSUE)
+  @Header('Cache-Control', 'no-store')
+  findRecipients(@Query() { email }: FindVoucherRecipientsDto) {
+    return this.vouchers.findRecipients(email);
+  }
+
+  @Post(':id/direct-grants')
+  @RequirePermissions(PermissionKeys.VOUCHERS_ISSUE)
+  @Header('Cache-Control', 'no-store')
+  issueDirect(
+    @Param() { id }: IDDto,
+    @Employee('employeeId') employeeId: string,
+    @Body() dto: DirectCustomerVoucherDto,
+  ) {
+    return this.vouchers.gift(id, employeeId, dto);
   }
 
   @Post(':id/grants')

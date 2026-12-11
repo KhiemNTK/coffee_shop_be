@@ -47,7 +47,7 @@ export class GetVoucherCampaignsDto extends createZodDto(
 export class GetPublicVoucherCampaignsDto extends createZodDto(PageSchema) {}
 export class GetVoucherGrantsDto extends createZodDto(
   PageSchema.extend({
-    source: z.enum(['CLAIM', 'GIFT']).optional(),
+    source: z.enum(['CLAIM', 'GIFT', 'DIRECT']).optional(),
     sourceOrderId: z.uuid().optional(),
     status: VoucherWalletStatusSchema.optional(),
   }),
@@ -67,6 +67,14 @@ export class GiftCustomerVoucherDto extends createZodDto(
     reason: z.string().trim().min(2).max(500),
     idempotencyKey: z.string().trim().min(8).max(120),
   }),
+) {}
+export class DirectCustomerVoucherDto extends createZodDto(
+  GiftCustomerVoucherDto.schema.omit({ sourceOrderId: true }).extend({
+    customerId: z.uuid(),
+  }),
+) {}
+export class FindVoucherRecipientsDto extends createZodDto(
+  z.strictObject({ email: z.string().trim().max(254).pipe(z.email()) }),
 ) {}
 export class RevokeCustomerVoucherDto extends createZodDto(
   z.strictObject({

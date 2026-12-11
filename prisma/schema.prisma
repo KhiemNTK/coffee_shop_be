@@ -48,6 +48,7 @@ enum VoucherCampaignStatus {
 enum CustomerVoucherSource {
   CLAIM
   GIFT
+  DIRECT
 }
 
 enum VoucherRedemptionStatus {
