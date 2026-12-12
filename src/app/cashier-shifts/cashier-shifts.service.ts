@@ -74,6 +74,7 @@ export class CashierShiftsService {
           if (fund.type !== FundType.CASH) {
             throw new ConflictException('Cashier shifts require a CASH fund.');
           }
+          await this.assertNoOpenShift(tx, employeeId, fund.id);
           const pendingHandover = await tx.cashHandover.findFirst({
             where: {
               sourceFundId: fund.id,
@@ -82,9 +83,10 @@ export class CashierShiftsService {
             select: { id: true },
           });
           if (pendingHandover) {
-            throw new ConflictException(
-              'The fund has a pending cash handover and cannot open a new shift.',
-            );
+            throw new ConflictException({
+              code: 'SHIFT_FUND_PENDING_HANDOVER',
+              message: 'The cash fund has a pending handover.',
+            });
           }
 
           const startingCash = new Prisma.Decimal(dto.startingCash);
@@ -113,23 +115,50 @@ export class CashierShiftsService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException(
-          'The employee or cash fund already has an open shift.',
-        );
+        // The unique indexes still arbitrate simultaneous requests.
+        await this.assertNoOpenShift(this.prisma, employeeId, dto.fundId);
       }
       throw error;
     }
   }
 
   async getCurrent(employeeId: string) {
+    const shift = await this.findCurrent(employeeId);
+    if (!shift) throw new NotFoundException('No open cashier shift found.');
+    return shift;
+  }
+
+  async findCurrent(employeeId: string) {
     return this.prisma.$transaction(async (tx) => {
       const shift = await tx.cashierShift.findFirst({
         where: { employeeId, status: ShiftStatus.OPEN },
         include: this.shiftInclude,
       });
-      if (!shift) throw new NotFoundException('No open cashier shift found.');
-      return this.withReconciliation(tx, shift);
+      return shift ? this.withReconciliation(tx, shift) : null;
     });
+  }
+
+  private async assertNoOpenShift(
+    db: Pick<ExtendedPrismaTransactionClient, 'cashierShift'>,
+    employeeId: string,
+    fundId: string,
+  ) {
+    const shifts = await db.cashierShift.findMany({
+      where: { status: ShiftStatus.OPEN, OR: [{ employeeId }, { fundId }] },
+      select: { employeeId: true },
+    });
+    if (shifts.some((shift) => shift.employeeId === employeeId)) {
+      throw new ConflictException({
+        code: 'SHIFT_EMPLOYEE_ALREADY_OPEN',
+        message: 'You already have an open cashier shift.',
+      });
+    }
+    if (shifts.length > 0) {
+      throw new ConflictException({
+        code: 'SHIFT_FUND_ALREADY_OPEN',
+        message: 'The cash fund is already in use by another shift.',
+      });
+    }
   }
 
   async findAll(query: GetCashierShiftsDto) {

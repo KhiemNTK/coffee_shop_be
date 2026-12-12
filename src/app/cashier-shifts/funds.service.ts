@@ -74,9 +74,28 @@ export class FundsService {
       orderBy: [{ type: 'asc' }, { name: 'asc' }, { id: 'asc' }],
       include: {
         _count: { select: { shifts: true, cashTransactions: true } },
+        shifts: {
+          where: { status: ShiftStatus.OPEN },
+          select: { id: true },
+          take: 1,
+        },
+        outgoingHandovers: {
+          where: { status: CashHandoverStatus.PENDING },
+          select: { id: true },
+          take: 1,
+        },
       },
     });
-    return paging.format(funds);
+    return paging.format(
+      funds.map(({ shifts, outgoingHandovers, ...fund }) => ({
+        ...fund,
+        shiftBlocker: shifts.length
+          ? ('OPEN_SHIFT' as const)
+          : outgoingHandovers.length
+            ? ('PENDING_HANDOVER' as const)
+            : null,
+      })),
+    );
   }
 
   async findOne(id: string) {

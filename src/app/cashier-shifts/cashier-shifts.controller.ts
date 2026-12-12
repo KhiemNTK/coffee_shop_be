@@ -33,7 +33,7 @@ export class CashierShiftsController {
   @Get('current')
   @RequirePermissions(PermissionKeys.CASHIER_SHIFTS_CURRENT)
   getCurrent(@Employee('employeeId') employeeId: string) {
-    return this.cashierShiftsService.getCurrent(employeeId);
+    return this.cashierShiftsService.findCurrent(employeeId);
   }
 
   @Post('current/transactions')

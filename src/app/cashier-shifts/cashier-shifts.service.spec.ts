@@ -40,6 +40,7 @@ describe('CashierShiftsService', () => {
       cashierShift: {
         create: jest.fn(),
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         updateMany: jest.fn(),
         findUniqueOrThrow: jest.fn(),
       },
@@ -71,6 +72,7 @@ describe('CashierShiftsService', () => {
       actionLog: { create: jest.fn() },
     };
     prisma = {
+      cashierShift: tx.cashierShift,
       $transaction: jest.fn((callback: (client: any) => unknown) =>
         callback(tx),
       ),
