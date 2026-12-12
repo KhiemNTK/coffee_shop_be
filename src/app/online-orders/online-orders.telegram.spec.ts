@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OnlineOrderStatus, ServeStatus } from '@prisma/client';
+import { OnlineOrderStatus, PaymentStatus, ServeStatus } from '@prisma/client';
 import type { ExtendedPrismaClient } from '../../common/prisma/prisma.service';
 import type { PaginationUtilService } from '../../common/utils/pagination-util/pagination-util.service';
 import type { IdempotencyService } from '../durable/idempotency.service';
@@ -17,11 +17,13 @@ import type { OnlineOrderIntakeService } from './online-order-intake.service';
 
 describe('OnlineOrdersService order access', () => {
   const requestId = 'd1ebfac7-36dc-442d-9cb0-68be76a5aa9c';
+  const invoiceId = 'a1b0c699-8bed-46b9-b794-fb7c7f4ac05e';
   const prisma = {
     onlineOrderRequest: {
       findUnique: jest.fn(),
       updateMany: jest.fn(),
     },
+    invoice: { findMany: jest.fn() },
   };
   const config = {
     get: jest.fn((key: string) =>
@@ -156,6 +158,10 @@ describe('OnlineOrdersService order access', () => {
   it.each(['expired', 'collected', 'cancelled', 'pending', 'no-show'])(
     'does not recover pickup credentials for a %s order',
     async (state) => {
+      const collected = state === 'collected';
+      if (collected) {
+        prisma.invoice.findMany.mockResolvedValueOnce([{ id: invoiceId }]);
+      }
       prisma.onlineOrderRequest.findUnique.mockResolvedValue({
         id: requestId,
         createdAt: new Date(
@@ -172,18 +178,40 @@ describe('OnlineOrdersService order access', () => {
         noShowAt: state === 'no-show' ? new Date() : null,
         items: [],
         orderSession: {
-          invoices: [],
+          invoices: collected
+            ? [{ id: invoiceId, paymentStatus: PaymentStatus.PAID }]
+            : [],
           orderItems: [
             {
-              serveStatus:
-                state === 'collected' ? ServeStatus.SERVED : ServeStatus.READY,
-              isPaid: state === 'collected',
+              serveStatus: collected ? ServeStatus.SERVED : ServeStatus.READY,
+              isPaid: collected,
             },
           ],
         },
       });
       const result = await service.getCustomerOrder('owner-id', requestId);
       expect(result).toHaveProperty('pickupAccessToken', null);
+      expect(result).toHaveProperty(
+        'feedbackEligibleInvoiceIds',
+        collected ? [invoiceId] : [],
+      );
+      if (collected) {
+        expect(prisma.invoice.findMany).toHaveBeenCalledWith({
+          where: expect.objectContaining({
+            paymentStatus: PaymentStatus.PAID,
+            orderSession: expect.objectContaining({
+              onlineOrderRequest: expect.objectContaining({
+                id: requestId,
+                customerId: 'owner-id',
+              }),
+            }),
+            takeawayFeedback: { is: null },
+          }),
+          select: { id: true },
+        });
+      } else {
+        expect(prisma.invoice.findMany).not.toHaveBeenCalled();
+      }
     },
   );
 
