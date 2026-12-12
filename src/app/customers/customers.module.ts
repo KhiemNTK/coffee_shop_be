@@ -9,9 +9,10 @@ import { CustomerOrdersController } from './customer-orders.controller';
 import { LoginRequestGuard } from '../auth/login-request.guard';
 import { VouchersModule } from '../vouchers/vouchers.module';
 import { CustomerVouchersController } from '../vouchers/customer-vouchers.controller';
+import { OrdersModule } from '../orders/orders.module';
 
 @Module({
-  imports: [TurnstileModule, OnlineOrdersModule, VouchersModule],
+  imports: [TurnstileModule, OnlineOrdersModule, VouchersModule, OrdersModule],
   controllers: [
     CustomersController,
     CustomerOrdersController,

@@ -6,9 +6,17 @@ import {
   RecoverOnlineOrderByKeyDto,
   QuoteOnlineOrderDto,
 } from '../online-orders/dto';
+import { TakeawayFeedbackInputSchema } from '../orders/dto/takeaway-feedback.dto';
 
 export class ExpectedCustomerDto extends createZodDto(
   z.object({ expectedCustomerId: z.uuid() }),
+) {}
+
+export class SubmitCustomerOrderFeedbackDto extends createZodDto(
+  TakeawayFeedbackInputSchema.extend({
+    invoiceId: z.uuid(),
+    expectedCustomerId: z.uuid(),
+  }).strict(),
 ) {}
 
 export class CreateCustomerOrderDto extends createZodDto(

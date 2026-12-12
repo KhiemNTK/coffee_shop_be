@@ -38,7 +38,10 @@ import { ONLINE_ORDER_NO_SHOW_GRACE_MS } from '../../common/consts/online-order-
 import { TurnstileService } from '../auth/turnstile.service';
 import { OnlineOrderIntakeService } from './online-order-intake.service';
 import { OrdersService } from '../orders/orders.service';
-import { PUBLIC_TAKEAWAY_FEEDBACK_SELECT } from '../orders/takeaway-feedback.select';
+import {
+  customerTakeawayFeedbackWhere,
+  PUBLIC_TAKEAWAY_FEEDBACK_SELECT,
+} from '../orders/takeaway-feedback.select';
 import { InvoicesService } from '../invoices/invoices.service';
 import { PrintingService } from '../printing/printing.service';
 import { InventoryConsumptionService } from '../inventory/services/inventory-consumption.service';
@@ -572,6 +575,16 @@ export class OnlineOrdersService {
       request.status,
       orderItems,
     );
+    const feedbackEligibleInvoices =
+      customerId && fulfillmentStatus === 'COLLECTED'
+        ? await this.prisma.invoice.findMany({
+            where: {
+              ...customerTakeawayFeedbackWhere(customerId, request.id),
+              takeawayFeedback: { is: null },
+            },
+            select: { id: true },
+          })
+        : [];
 
     return {
       requestId: request.id,
@@ -602,6 +615,9 @@ export class OnlineOrdersService {
       ...(customerId
         ? {
             invoices: request.orderSession?.invoices ?? [],
+            feedbackEligibleInvoiceIds: feedbackEligibleInvoices.map(
+              ({ id }) => id,
+            ),
             pickupAccessToken:
               request.status === OnlineOrderStatus.ACCEPTED &&
               fulfillmentStatus !== 'COLLECTED' &&

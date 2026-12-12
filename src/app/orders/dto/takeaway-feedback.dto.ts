@@ -2,11 +2,13 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { PickupCodeSchema } from './pickup-code.dto';
 
+export const TakeawayFeedbackInputSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(500).optional(),
+});
+
 export class SubmitTakeawayFeedbackDto extends createZodDto(
-  PickupCodeSchema.extend({
-    rating: z.number().int().min(1).max(5),
-    comment: z.string().trim().max(500).optional(),
-  }),
+  PickupCodeSchema.extend(TakeawayFeedbackInputSchema.shape),
 ) {}
 
 const OptionalDateSchema = z

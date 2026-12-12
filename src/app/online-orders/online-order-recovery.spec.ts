@@ -7,6 +7,7 @@ import type { CustomerRequest } from '../../common/types';
 import type { PaginationUtilService } from '../../common/utils/pagination-util/pagination-util.service';
 import type { TurnstileService } from '../auth/turnstile.service';
 import { CustomerOrdersController } from '../customers/customer-orders.controller';
+import type { TakeawayService } from '../orders/takeaway.service';
 import type { IdempotencyService } from '../durable/idempotency.service';
 import type { OutboxService } from '../durable/outbox.service';
 import type { InventoryConsumptionService } from '../inventory/services/inventory-consumption.service';
@@ -171,9 +172,10 @@ describe('Online order read-only recovery', () => {
 
   it('rejects a stale customer identity at the HTTP controller boundary', async () => {
     const recoverPublicRequest = jest.fn();
-    const controller = new CustomerOrdersController({
-      recoverPublicRequest,
-    } as unknown as OnlineOrdersService);
+    const controller = new CustomerOrdersController(
+      { recoverPublicRequest } as unknown as OnlineOrdersService,
+      {} as TakeawayService,
+    );
     const request = { customer: { id: 'current-customer' } } as CustomerRequest;
     expect(() =>
       controller.recover(request, {
@@ -194,9 +196,10 @@ describe('Online order read-only recovery', () => {
 
   it('binds proof recovery to the authenticated customer at the controller boundary', async () => {
     const recoverByKey = jest.fn();
-    const controller = new CustomerOrdersController({
-      recoverByKey,
-    } as unknown as OnlineOrdersService);
+    const controller = new CustomerOrdersController(
+      { recoverByKey } as unknown as OnlineOrdersService,
+      {} as TakeawayService,
+    );
     const request = { customer: { id: 'customer-a' } } as CustomerRequest;
     const proof = {
       clientRequestId: dto.clientRequestId,

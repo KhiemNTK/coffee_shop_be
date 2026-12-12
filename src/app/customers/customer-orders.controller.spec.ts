@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import type { CustomerRequest } from '../../common/types';
 import { OnlineOrdersService } from '../online-orders/online-orders.service';
+import type { TakeawayService } from '../orders/takeaway.service';
 import { CustomerOrdersController } from './customer-orders.controller';
 import type { CreateCustomerOrderDto } from './customer.dto';
 
@@ -15,11 +16,40 @@ describe('CustomerOrdersController', () => {
     customerReorderTemplate: jest.fn(),
     createPublicRequest: jest.fn(),
   };
+  const takeaway = { submitCustomerTakeawayFeedback: jest.fn() };
   const controller = new CustomerOrdersController(
     service as unknown as OnlineOrdersService,
+    takeaway as unknown as TakeawayService,
   );
 
   beforeEach(() => jest.resetAllMocks());
+
+  it('allows feedback only from the account that opened the order', async () => {
+    const dto = {
+      expectedCustomerId: 'other-customer',
+      invoiceId: 'invoice-a',
+      rating: 4,
+    };
+    await expect(
+      controller.submitFeedback(request, { id: 'order-a' }, dto),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(takeaway.submitCustomerTakeawayFeedback).not.toHaveBeenCalled();
+
+    const ownDto = { ...dto, expectedCustomerId: 'customer-a' };
+    takeaway.submitCustomerTakeawayFeedback.mockResolvedValue({ rating: 4 });
+    await expect(
+      controller.submitFeedback(request, { id: 'order-a' }, ownDto),
+    ).resolves.toEqual({
+      rating: 4,
+      invoiceId: 'invoice-a',
+      customerId: 'customer-a',
+    });
+    expect(takeaway.submitCustomerTakeawayFeedback).toHaveBeenCalledWith(
+      'customer-a',
+      'order-a',
+      ownDto,
+    );
+  });
 
   it('identifies the authenticated account in every private read response', async () => {
     service.getCustomerOrders.mockResolvedValue({ list: [], totalItems: 0 });

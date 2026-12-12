@@ -19,6 +19,6 @@ import { PaginationUtilModule } from '../../common/utils/pagination-util/paginat
   ],
   controllers: [OrdersController],
   providers: [OrdersService, OrderPolicyService, TakeawayService],
-  exports: [OrdersService, OrderPolicyService],
+  exports: [OrdersService, OrderPolicyService, TakeawayService],
 })
 export class OrdersModule {}

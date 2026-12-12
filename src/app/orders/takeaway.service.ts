@@ -29,7 +29,10 @@ import {
   ResolveTakeawayFeedbackDto,
   SubmitTakeawayFeedbackDto,
 } from './dto';
-import { PUBLIC_TAKEAWAY_FEEDBACK_SELECT } from './takeaway-feedback.select';
+import {
+  customerTakeawayFeedbackWhere,
+  PUBLIC_TAKEAWAY_FEEDBACK_SELECT,
+} from './takeaway-feedback.select';
 
 const PICKUP_CODE_TTL_MS = 72 * 60 * 60 * 1000;
 const MAX_PICKUP_CODE_VERSION = 2_147_483_647;
@@ -176,7 +179,6 @@ export class TakeawayService {
     rating,
     comment,
   }: SubmitTakeawayFeedbackDto) {
-    const normalizedComment = comment?.trim() || null;
     return this.runSerializableTransaction(async (tx) => {
       const invoice = await tx.invoice.findUnique({
         where: { id: invoiceId },
@@ -194,24 +196,66 @@ export class TakeawayService {
         throw new ConflictException('Order is not collected yet.');
       }
 
-      await tx.takeawayFeedback.createMany({
-        data: { invoiceId, rating, comment: normalizedComment },
-        skipDuplicates: true,
-      });
-      const feedback = await tx.takeawayFeedback.findUniqueOrThrow({
-        where: { invoiceId },
-        select: { id: true, rating: true, comment: true, createdAt: true },
-      });
-      if (
-        feedback.rating !== rating ||
-        feedback.comment !== normalizedComment
-      ) {
-        throw new ConflictException(
-          'Feedback already exists for this invoice.',
-        );
-      }
-      return feedback;
+      const feedback = await this.saveTakeawayFeedback(
+        tx,
+        invoiceId,
+        rating,
+        comment,
+      );
+      return {
+        id: feedback.id,
+        rating: feedback.rating,
+        comment: feedback.comment,
+        createdAt: feedback.createdAt,
+      };
     });
+  }
+
+  submitCustomerTakeawayFeedback(
+    customerId: string,
+    requestId: string,
+    {
+      invoiceId,
+      rating,
+      comment,
+    }: Pick<SubmitTakeawayFeedbackDto, 'invoiceId' | 'rating' | 'comment'>,
+  ) {
+    return this.runSerializableTransaction(async (tx) => {
+      const invoice = await tx.invoice.findFirst({
+        where: {
+          id: invoiceId,
+          ...customerTakeawayFeedbackWhere(customerId, requestId),
+        },
+        select: { id: true },
+      });
+      if (!invoice)
+        throw new NotFoundException('Order feedback is not available.');
+      return this.saveTakeawayFeedback(tx, invoice.id, rating, comment);
+    });
+  }
+
+  private async saveTakeawayFeedback(
+    tx: ExtendedPrismaTransactionClient,
+    invoiceId: string,
+    rating: number,
+    comment?: string,
+  ) {
+    const normalizedComment = comment?.trim() || null;
+    await tx.takeawayFeedback.createMany({
+      data: { invoiceId, rating, comment: normalizedComment },
+      skipDuplicates: true,
+    });
+    const feedback = await tx.takeawayFeedback.findUniqueOrThrow({
+      where: { invoiceId },
+      select: PUBLIC_TAKEAWAY_FEEDBACK_SELECT,
+    });
+    if (feedback.rating !== rating || feedback.comment !== normalizedComment) {
+      throw new ConflictException({
+        code: 'TAKEAWAY_FEEDBACK_ALREADY_EXISTS',
+        message: 'Feedback already exists for this invoice.',
+      });
+    }
+    return feedback;
   }
 
   async getTakeawayFeedbackSummary(query: GetTakeawayFeedbackSummaryDto) {

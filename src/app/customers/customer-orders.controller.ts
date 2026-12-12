@@ -22,12 +22,14 @@ import { IDDto } from '../../common/dto/param.dto';
 import type { CustomerRequest } from '../../common/types';
 import { SkipAuth } from '../auth/auth.decorator';
 import { OnlineOrdersService } from '../online-orders/online-orders.service';
+import { TakeawayService } from '../orders/takeaway.service';
 import { CustomerGuard } from './customer.guard';
 import {
   CreateCustomerOrderDto,
   GetCustomerOrdersDto,
   RecoverCustomerOrderByKeyDto,
   QuoteCustomerOrderDto,
+  SubmitCustomerOrderFeedbackDto,
 } from './customer.dto';
 
 @ApiTags('Customer Orders')
@@ -37,7 +39,10 @@ import {
 @SetMetadata(CUSTOMER_AUTH_SCOPE, true)
 @UseGuards(CustomerGuard)
 export class CustomerOrdersController {
-  constructor(private readonly onlineOrders: OnlineOrdersService) {}
+  constructor(
+    private readonly onlineOrders: OnlineOrdersService,
+    private readonly takeaway: TakeawayService,
+  ) {}
 
   @Post('quote')
   @HttpCode(200)
@@ -137,6 +142,33 @@ export class CustomerOrdersController {
     return {
       ...(await this.onlineOrders.getCustomerOrder(request.customer.id, id)),
       customerId: request.customer.id,
+    };
+  }
+
+  @Post(':id/feedback')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async submitFeedback(
+    @Req() request: CustomerRequest,
+    @Param() { id }: IDDto,
+    @Body() dto: SubmitCustomerOrderFeedbackDto,
+  ) {
+    const customerId = request.customer.id;
+    if (customerId !== dto.expectedCustomerId) {
+      throw new ConflictException({
+        code: 'CUSTOMER_SESSION_CHANGED',
+        message: 'Customer account changed. Reload before retrying.',
+      });
+    }
+    return {
+      ...(await this.takeaway.submitCustomerTakeawayFeedback(
+        customerId,
+        id,
+        dto,
+      )),
+      invoiceId: dto.invoiceId,
+      customerId,
     };
   }
 }
