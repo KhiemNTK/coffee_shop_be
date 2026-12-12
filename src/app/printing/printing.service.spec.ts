@@ -248,7 +248,12 @@ describe('PrintingService receipt reprints', () => {
     employee: { findFirst: jest.fn() },
     invoice: { findFirst: jest.fn() },
     printDevice: { findFirst: jest.fn() },
-    printJob: { findFirst: jest.fn(), create: jest.fn(), count: jest.fn() },
+    printJob: {
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      create: jest.fn(),
+      count: jest.fn(),
+    },
     actionLog: { create: jest.fn() },
   };
   const idempotency = { execute: jest.fn() };
@@ -292,11 +297,60 @@ describe('PrintingService receipt reprints', () => {
       Promise.resolve({ id: 'reprint-id', ...data }),
     );
     service = new PrintingService(
-      {} as never,
+      {
+        $transaction: jest.fn((operation) => operation(tx)),
+        printJob: tx.printJob,
+      } as never,
       new PaginationUtilService(),
       idempotency as never,
       {} as never,
     );
+  });
+
+  it('previews the original receipt without enqueuing or changing its snapshot', async () => {
+    const preview = await service.previewReceipt('invoice-id');
+    expect(preview.payload).toEqual(originalPayload);
+    expect(preview.canPrintOriginal).toBe(false);
+    expect(tx.printJob.create).not.toHaveBeenCalled();
+    await service.reprintReceipt('invoice-id', 'employee-id', {
+      ...dto,
+      previewVersion: preview.version,
+    });
+    expect(tx.printJob.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires confirmation for the first print in manual mode and deduplicates repeated sends', async () => {
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      RECEIPT_PRINT_MODE: 'manual',
+    });
+    try {
+      tx.printJob.findFirst.mockResolvedValue(null);
+      tx.printJob.findUnique.mockResolvedValueOnce(null);
+      expect(await service.createAutomaticReceipt('invoice-id')).toBeNull();
+      const preview = await service.previewReceipt('invoice-id');
+      expect(preview.canPrintOriginal).toBe(true);
+      expect(tx.printJob.create).not.toHaveBeenCalled();
+
+      const first = await service.printOriginalReceipt(
+        'invoice-id',
+        'employee-id',
+        preview.version,
+      );
+      expect(first?.payload).toEqual(preview.payload);
+      expect(first?.requestedById).toBe('employee-id');
+      tx.printJob.findUnique.mockResolvedValueOnce(first);
+      await expect(
+        service.printOriginalReceipt(
+          'invoice-id',
+          'employee-id',
+          preview.version,
+        ),
+      ).resolves.toEqual(first);
+      expect(tx.printJob.create).toHaveBeenCalledTimes(1);
+    } finally {
+      env.restore();
+    }
   });
 
   it.each([

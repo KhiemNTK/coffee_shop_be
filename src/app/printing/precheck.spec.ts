@@ -57,13 +57,48 @@ describe('Pre-check printing', () => {
       execute: jest.fn((_input, operation) => operation(tx)),
     };
     const service = new PrintingService(
-      {} as never,
+      { $transaction: jest.fn((operation) => operation(tx)) } as never,
       new PaginationUtilService(),
       idempotency as never,
       invoices as never,
     );
     return { service, tx, invoices, idempotency };
   };
+
+  it('previews without writing and rejects printing after the order changes', async () => {
+    const { service, tx } = setup();
+    const input = { orderSessionId: sessionId, orderItemIds: [itemId] };
+    const { payload, version } = await service.previewPrecheck(
+      'employee-id',
+      input,
+    );
+    expect(payload.totalAmount).toBe('49500');
+    expect(tx.printJob.create).not.toHaveBeenCalled();
+    expect(tx.actionLog.create).not.toHaveBeenCalled();
+
+    tx.orderItem.findMany.mockResolvedValueOnce([
+      {
+        id: itemId,
+        quantity: 2,
+        priceAtTime: new Prisma.Decimal('25000'),
+        selectedOptions: [],
+        menuItem: { name: 'Updated Latte' },
+      },
+    ]);
+    await expect(
+      service.createPrecheck('employee-id', {
+        ...dto,
+        previewVersion: version,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'PRECHECK_CHANGED' } });
+    expect(tx.printJob.create).not.toHaveBeenCalled();
+
+    await service.createPrecheck('employee-id', {
+      ...dto,
+      previewVersion: version,
+    });
+    expect(tx.printJob.create).toHaveBeenCalledTimes(1);
+  });
 
   it('takes a server quote, snapshot, job and audit in the same transaction without settling items', async () => {
     const { service, tx, invoices, idempotency } = setup();

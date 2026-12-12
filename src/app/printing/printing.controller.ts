@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -18,6 +19,8 @@ import {
   CreatePrecheckDto,
   GetPrintDevicesDto,
   GetPrintJobsDto,
+  PreviewPrecheckDto,
+  PrintReceiptDto,
   ReprintReceiptDto,
   RetryPrintJobDto,
   ResolvePrintJobDto,
@@ -29,6 +32,39 @@ import { PrintingService } from './printing.service';
 @Controller('printing')
 export class PrintingController {
   constructor(private readonly printing: PrintingService) {}
+
+  @Post('prechecks/preview')
+  @HttpCode(200)
+  @RequirePermissions(PermissionKeys.INVOICES_CREATE)
+  previewPrecheck(
+    @Employee('employeeId') employeeId: string,
+    @Body() dto: PreviewPrecheckDto,
+  ) {
+    return this.printing.previewPrecheck(employeeId, dto);
+  }
+
+  @Get('invoices/:id/preview')
+  @RequirePermissions(PermissionKeys.INVOICES_READ)
+  previewReceipt(@Param() { id }: IDDto) {
+    return this.printing.previewReceipt(id);
+  }
+
+  @Post('invoices/:id/print')
+  @RequirePermissions(
+    PermissionKeys.INVOICES_READ,
+    PermissionKeys.INVOICES_CREATE,
+  )
+  printReceipt(
+    @Param() { id }: IDDto,
+    @Employee('employeeId') employeeId: string,
+    @Body() dto: PrintReceiptDto,
+  ) {
+    return this.printing.printOriginalReceipt(
+      id,
+      employeeId,
+      dto.previewVersion,
+    );
+  }
 
   @Post('prechecks')
   @RequirePermissions(PermissionKeys.INVOICES_CREATE)

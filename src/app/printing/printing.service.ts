@@ -40,6 +40,7 @@ import {
   CreatePrecheckDto,
   GetPrintDevicesDto,
   GetPrintJobsDto,
+  PreviewPrecheckDto,
   PrintAgentHeartbeatDto,
   ReprintReceiptDto,
   RetryPrintJobDto,
@@ -485,6 +486,80 @@ export class PrintingService {
     });
   }
 
+  previewPrecheck(employeeId: string, dto: PreviewPrecheckDto) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const payload = await this.buildPrecheck(tx, employeeId, dto);
+        return { payload, version: this.precheckVersion(payload) };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  private async buildPrecheck(
+    tx: ExtendedPrismaTransactionClient,
+    employeeId: string,
+    dto: PreviewPrecheckDto,
+  ) {
+    const quote = await this.invoices.quoteInvoiceInTransaction(
+      tx,
+      employeeId,
+      dto,
+    );
+    const session = await tx.orderSession.findUniqueOrThrow({
+      where: { id: dto.orderSessionId },
+      select: { table: { select: { name: true } } },
+    });
+    const employee = await tx.employee.findUniqueOrThrow({
+      where: { id: employeeId },
+      select: { fullName: true },
+    });
+    const items = await tx.orderItem.findMany({
+      where: {
+        orderSessionId: dto.orderSessionId,
+        id: { in: quote.orderItemIds },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        quantity: true,
+        priceAtTime: true,
+        selectedOptions: true,
+        menuItem: { select: { name: true } },
+      },
+    });
+    const payload = {
+      documentType: 'PRECHECK',
+      title: 'PHIEU TAM TINH - CHUA THANH TOAN',
+      paymentStatus: 'UNPAID',
+      orderSessionId: dto.orderSessionId,
+      createdAt: new Date().toISOString(),
+      tableName: session.table?.name ?? null,
+      cashierName: employee.fullName,
+      promotionId: dto.promotionId ?? null,
+      subTotal: quote.subTotal.toString(),
+      discountAmount: quote.discountAmount.toString(),
+      taxAmount: quote.taxAmount.toString(),
+      taxRate: quote.taxRate.toString(),
+      totalAmount: quote.totalAmount.toString(),
+      items: items.map((item) => ({
+        orderItemId: item.id,
+        name: item.menuItem.name,
+        quantity: item.quantity,
+        unitPrice: item.priceAtTime.toString(),
+        lineTotal: item.priceAtTime.mul(item.quantity).toString(),
+        selectedOptions: readSelectedOptions(item.selectedOptions),
+      })),
+    } satisfies PrecheckPrintPayload;
+    return payload;
+  }
+
+  private precheckVersion(payload: PrecheckPrintPayload) {
+    const { createdAt, ...content } = payload;
+    void createdAt;
+    return createHash('sha256').update(JSON.stringify(content)).digest('hex');
+  }
+
   createPrecheck(employeeId: string, dto: CreatePrecheckDto) {
     return this.idempotency.execute(
       {
@@ -494,56 +569,17 @@ export class PrintingService {
         request: dto,
       },
       async (tx) => {
-        const quote = await this.invoices.quoteInvoiceInTransaction(
-          tx,
-          employeeId,
-          dto,
-        );
-        const session = await tx.orderSession.findUniqueOrThrow({
-          where: { id: dto.orderSessionId },
-          select: { table: { select: { name: true } } },
-        });
-        const employee = await tx.employee.findUniqueOrThrow({
-          where: { id: employeeId },
-          select: { fullName: true },
-        });
-        const items = await tx.orderItem.findMany({
-          where: {
-            orderSessionId: dto.orderSessionId,
-            id: { in: quote.orderItemIds },
-          },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: {
-            id: true,
-            quantity: true,
-            priceAtTime: true,
-            selectedOptions: true,
-            menuItem: { select: { name: true } },
-          },
-        });
-        const payload: PrecheckPrintPayload = {
-          documentType: 'PRECHECK',
-          title: 'PHIEU TAM TINH - CHUA THANH TOAN',
-          paymentStatus: 'UNPAID',
-          orderSessionId: dto.orderSessionId,
-          createdAt: new Date().toISOString(),
-          tableName: session.table?.name ?? null,
-          cashierName: employee.fullName,
-          promotionId: dto.promotionId ?? null,
-          subTotal: quote.subTotal.toString(),
-          discountAmount: quote.discountAmount.toString(),
-          taxAmount: quote.taxAmount.toString(),
-          taxRate: quote.taxRate.toString(),
-          totalAmount: quote.totalAmount.toString(),
-          items: items.map((item) => ({
-            orderItemId: item.id,
-            name: item.menuItem.name,
-            quantity: item.quantity,
-            unitPrice: item.priceAtTime.toString(),
-            lineTotal: item.priceAtTime.mul(item.quantity).toString(),
-            selectedOptions: readSelectedOptions(item.selectedOptions),
-          })),
-        };
+        const payload = await this.buildPrecheck(tx, employeeId, dto);
+        if (
+          dto.previewVersion &&
+          dto.previewVersion !== this.precheckVersion(payload)
+        ) {
+          throw new ConflictException({
+            code: 'PRECHECK_CHANGED',
+            message:
+              'The order changed. Review the updated precheck before printing.',
+          });
+        }
         const job = await tx.printJob.create({
           data: {
             type: PrintJobType.PRECHECK,
@@ -559,8 +595,8 @@ export class PrintingService {
         await this.audit(tx, employeeId, 'PRECHECK_PRINT_REQUESTED', {
           printJobId: job.id,
           orderSessionId: dto.orderSessionId,
-          orderItemIds: quote.orderItemIds,
-          totalAmount: quote.totalAmount.toString(),
+          orderItemIds: payload.items.map((item) => item.orderItemId),
+          totalAmount: payload.totalAmount,
         });
         return job;
       },
@@ -603,29 +639,17 @@ export class PrintingService {
               'Reconcile the uncertain receipt before requesting another copy.',
           });
         }
+        const original = await this.findOriginalReceipt(tx, invoiceId);
+        if (this.manualReceiptPrinting && !original) {
+          throw new ConflictException('Print the original receipt first.');
+        }
+        const payload = this.originalReceiptPayload(invoice, original?.payload);
+        this.assertReceiptVersion(payload, dto.previewVersion);
         const deviceId = await this.resolveReceiptDevice(tx, dto.deviceId);
-        const original = await tx.printJob.findFirst({
-          where: {
-            invoiceId,
-            type: PrintJobType.RECEIPT,
-            reprintOfId: null,
-          },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: { id: true, payload: true },
-        });
-        // shortcut: uncaptured receipts use current names, add sale-time names if legacy fidelity is required.
-        const originalPayload = original?.payload;
         const job = await tx.printJob.create({
           data: {
             type: PrintJobType.RECEIPT,
-            payload: {
-              ...(originalPayload &&
-              typeof originalPayload === 'object' &&
-              !Array.isArray(originalPayload)
-                ? originalPayload
-                : this.receiptPayload(invoice)),
-              isReprint: true,
-            },
+            payload: { ...payload, isReprint: true },
             copies: dto.copies,
             deviceId,
             invoiceId,
@@ -647,9 +671,94 @@ export class PrintingService {
     );
   }
 
+  private findOriginalReceipt(
+    tx: ExtendedPrismaTransactionClient,
+    invoiceId: string,
+  ) {
+    return tx.printJob.findFirst({
+      where: {
+        invoiceId,
+        type: PrintJobType.RECEIPT,
+        reprintOfId: null,
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, payload: true },
+    });
+  }
+
+  previewReceipt(invoiceId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const invoice = await this.findPrintableInvoice(tx, invoiceId);
+        const original = await this.findOriginalReceipt(tx, invoiceId);
+        const latest = await tx.printJob.findFirst({
+          where: { invoiceId, type: PrintJobType.RECEIPT },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { status: true },
+        });
+        const payload = this.originalReceiptPayload(invoice, original?.payload);
+        return {
+          payload,
+          version: this.receiptVersion(payload),
+          canPrintOriginal: this.manualReceiptPrinting && !original,
+          latestStatus: latest?.status ?? null,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  private originalReceiptPayload(invoice: ReceiptInvoice, original?: unknown) {
+    return original && typeof original === 'object' && !Array.isArray(original)
+      ? (original as Prisma.JsonObject)
+      : this.receiptPayload(invoice);
+  }
+
+  private receiptVersion(payload: Prisma.JsonObject) {
+    return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  }
+
+  private assertReceiptVersion(payload: Prisma.JsonObject, version?: string) {
+    if (version && version !== this.receiptVersion(payload)) {
+      throw new ConflictException({
+        code: 'RECEIPT_CHANGED',
+        message:
+          'The receipt changed. Review the updated receipt before printing.',
+      });
+    }
+  }
+
+  private get manualReceiptPrinting() {
+    return process.env.RECEIPT_PRINT_MODE === 'manual';
+  }
+
   async createAutomaticReceipt(invoiceId: string) {
+    if (this.manualReceiptPrinting) return null;
+    return this.enqueueOriginalReceipt(invoiceId);
+  }
+
+  printOriginalReceipt(
+    invoiceId: string,
+    employeeId: string,
+    previewVersion: string,
+  ) {
+    if (!this.manualReceiptPrinting) {
+      throw new ConflictException('Automatic receipt printing is enabled.');
+    }
+    return this.enqueueOriginalReceipt(invoiceId, {
+      employeeId,
+      previewVersion,
+    });
+  }
+
+  private async enqueueOriginalReceipt(
+    invoiceId: string,
+    request?: { employeeId: string; previewVersion: string },
+  ) {
+    const employeeId = request?.employeeId;
     try {
       return await this.prisma.$transaction(async (tx) => {
+        if (employeeId) await assertActiveEmployee(tx, employeeId);
         const existing = await tx.printJob.findUnique({
           where: { deduplicationKey: `AUTO_RECEIPT:${invoiceId}` },
         });
@@ -668,17 +777,40 @@ export class PrintingService {
           },
           include: RECEIPT_INVOICE_INCLUDE,
         });
-        if (!invoice) return null;
+        if (!invoice) {
+          if (employeeId)
+            throw new ConflictException('Only paid invoices can be printed.');
+          return null;
+        }
+        if (employeeId) {
+          const original = await this.findOriginalReceipt(tx, invoiceId);
+          if (original) {
+            throw new ConflictException(
+              'A receipt already exists. Use reprint.',
+            );
+          }
+        }
+        const payload = this.receiptPayload(invoice);
+        this.assertReceiptVersion(payload, request?.previewVersion);
         const deviceId = await this.resolveReceiptDevice(tx);
-        return tx.printJob.create({
+        const job = await tx.printJob.create({
           data: {
             type: PrintJobType.RECEIPT,
-            payload: this.receiptPayload(invoice),
+            payload,
             invoiceId,
             deviceId,
+            requestedById: employeeId,
             deduplicationKey: `AUTO_RECEIPT:${invoiceId}`,
           },
         });
+        if (employeeId) {
+          await this.audit(tx, employeeId, 'RECEIPT_PRINT_REQUESTED', {
+            invoiceId,
+            printJobId: job.id,
+            deviceId,
+          });
+        }
+        return job;
       });
     } catch (error) {
       if (!this.isUniqueViolation(error)) throw error;

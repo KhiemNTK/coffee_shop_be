@@ -75,13 +75,24 @@ export class ResolvePrintJobDto extends createZodDto(
   }),
 ) {}
 
+const PrintPreviewVersionSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+export class PrintReceiptDto extends createZodDto(
+  z.object({ previewVersion: PrintPreviewVersionSchema }).strict(),
+) {}
+
 export class ReprintReceiptDto extends createZodDto(
   z.object({
     reason: z.string().trim().min(3).max(500),
+    previewVersion: PrintPreviewVersionSchema.optional(),
     copies: z.number().int().min(1).max(5).default(1),
     deviceId: z.uuid().optional(),
     idempotencyKey: z.string().trim().min(8).max(120),
   }),
+) {}
+
+export class PreviewPrecheckDto extends createZodDto(
+  CreateInvoiceInputSchema.strict(),
 ) {}
 
 export class CreatePrecheckDto extends createZodDto(
@@ -89,6 +100,7 @@ export class CreatePrecheckDto extends createZodDto(
     copies: z.number().int().min(1).max(5).default(1),
     deviceId: z.uuid().optional(),
     idempotencyKey: z.string().trim().min(8).max(120),
+    previewVersion: PrintPreviewVersionSchema.optional(),
   }).strict(),
 ) {}
 
