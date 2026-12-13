@@ -228,6 +228,36 @@ describe('Print delivery recovery', () => {
     expect(tx.printJob.findMany).not.toHaveBeenCalled();
   });
 
+  it('moves only the selected line to the new table on a queued mixed kitchen ticket', async () => {
+    await service.moveKitchenItems(tx as never, {
+      employeeId: 'actor',
+      destinationSessionId: 'destination-session',
+      destinationTableName: 'B2',
+      orderItemIds: [kept.orderItemId],
+    });
+
+    expect(tx.printJob.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ['PENDING', 'FAILED'] },
+        }),
+      }),
+    );
+    expect(tx.printJob.updateMany).toHaveBeenCalledWith({
+      where: { id: 'job', status: 'PENDING', updatedAt },
+      data: { payload: { items: [item] } },
+    });
+    expect(tx.printJob.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        payload: {
+          tableName: 'B2',
+          orderSessionId: 'destination-session',
+          items: [kept],
+        },
+      }),
+    });
+  });
+
   it('treats unspecified printer failure as uncertain, never safe to auto-retry', async () => {
     expect(
       FailPrintJobDto.schema.parse({

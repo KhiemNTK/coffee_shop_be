@@ -1322,6 +1322,82 @@ export class PrintingService {
     );
   }
 
+  async moveKitchenItems(
+    tx: ExtendedPrismaTransactionClient,
+    {
+      employeeId,
+      destinationSessionId,
+      destinationTableName,
+      orderItemIds,
+    }: Omit<KitchenPrintSplit, 'moves'> & { orderItemIds: string[] },
+  ) {
+    if (orderItemIds.length === 0) return;
+    const movedIds = new Set(orderItemIds);
+    const jobs = await tx.printJob.findMany({
+      where: {
+        type: PrintJobType.KITCHEN_TICKET,
+        status: { in: [PrintJobStatus.PENDING, PrintJobStatus.FAILED] },
+        deduplicationKey: { startsWith: 'KITCHEN_TICKET:' },
+        kitchenTicket: {
+          items: { some: { orderItemId: { in: orderItemIds } } },
+        },
+      },
+      orderBy: { id: 'asc' },
+    });
+    for (const job of jobs) {
+      if (!this.isKitchenOrderPayload(job.payload)) {
+        throw new ConflictException(
+          'Invalid kitchen print payload. Reconcile the ticket before moving items.',
+        );
+      }
+      const moved = job.payload.items.filter((item) =>
+        movedIds.has(item.orderItemId),
+      );
+      if (moved.length === 0) continue;
+      const remaining = job.payload.items.filter(
+        (item) => !movedIds.has(item.orderItemId),
+      );
+      const destinationPayload = {
+        ...job.payload,
+        orderSessionId: destinationSessionId,
+        tableName: destinationTableName,
+        items: moved,
+      };
+      const updated = await tx.printJob.updateMany({
+        where: { id: job.id, status: job.status, updatedAt: job.updatedAt },
+        data: {
+          payload: remaining.length
+            ? { ...job.payload, items: remaining }
+            : destinationPayload,
+        },
+      });
+      if (updated.count !== 1) {
+        throw new ConflictException(
+          'Kitchen print state changed. Refresh before moving items.',
+        );
+      }
+      if (remaining.length) {
+        await tx.printJob.create({
+          data: {
+            type: PrintJobType.KITCHEN_TICKET,
+            kitchenTicketId: job.kitchenTicketId,
+            deviceId: job.deviceId,
+            requestedById: employeeId,
+            status: job.status,
+            copies: job.copies,
+            attempts: job.attempts,
+            maxAttempts: job.maxAttempts,
+            availableAt: job.availableAt,
+            failedAt: job.failedAt,
+            lastError: job.lastError,
+            deduplicationKey: `KITCHEN_TICKET:${job.id}:MOVE:${randomBytes(16).toString('hex')}`,
+            payload: destinationPayload,
+          },
+        });
+      }
+    }
+  }
+
   async splitKitchenItems(
     tx: ExtendedPrismaTransactionClient,
     {
