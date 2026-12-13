@@ -47,6 +47,7 @@ import { InventoryConsumptionService } from '../inventory/services/inventory-con
 import {
   RESERVATION_CHECK_IN_EARLY_MS,
   RESERVATION_NO_SHOW_GRACE_MS,
+  reservationCheckInWindow,
 } from '../../common/consts/reservation';
 import { CashierShiftLedgerService } from '../cashier-shifts/cashier-shift-ledger.service';
 import { OutboxService } from '../durable/outbox.service';
@@ -211,11 +212,15 @@ export class OrdersService {
         throw new ConflictException('The reservation check-in window closed.');
       }
 
-      const session = await this.createOrderSession(tx, {
-        tableId: reservation.tableId,
-        employeeId,
-        guestCount: reservation.guestCount,
-      });
+      const session = await this.createOrderSession(
+        tx,
+        {
+          tableId: reservation.tableId,
+          employeeId,
+          guestCount: reservation.guestCount,
+        },
+        true,
+      );
       const checkedIn = await tx.reservation.updateMany({
         where: {
           id: reservationId,
@@ -261,6 +266,7 @@ export class OrdersService {
   private async createOrderSession(
     tx: ExtendedPrismaTransactionClient,
     { tableId, employeeId, guestCount }: OpenSessionInput,
+    isReservationCheckIn = false,
   ) {
     await assertActiveEmployee(tx, employeeId);
     const shiftId = await this.cashierShiftLedger.findOpenShiftId(
@@ -283,13 +289,23 @@ export class OrdersService {
       }
 
       const claimedTable = await tx.diningTable.updateMany({
-        where: { id: tableId, deletedAt: null, status: TableStatus.EMPTY },
+        where: {
+          id: tableId,
+          deletedAt: null,
+          status: isReservationCheckIn
+            ? { in: [TableStatus.EMPTY, TableStatus.RESERVED] }
+            : TableStatus.EMPTY,
+          ...(!isReservationCheckIn && {
+            reservations: { none: reservationCheckInWindow(new Date()) },
+          }),
+        },
         data: { status: TableStatus.OCCUPIED },
       });
       if (claimedTable.count !== 1) {
-        throw new BadRequestException(
-          `Cannot open order session because table '${table.name}' is ${table.status}.`,
-        );
+        throw new BadRequestException({
+          code: 'DINING_TABLE_UNAVAILABLE',
+          message: `Table '${table.name}' is occupied or held for a reservation.`,
+        });
       }
     }
 
@@ -1285,7 +1301,7 @@ export class OrdersService {
     const result = await this.runSerializableTransaction(async (tx) => {
       await assertActiveEmployee(tx, employeeId);
       const fromTable = await tx.diningTable.findUnique({
-        where: { id: fromTableId },
+        where: { id: fromTableId, deletedAt: null },
       });
 
       if (!fromTable) {
@@ -1295,7 +1311,7 @@ export class OrdersService {
       }
 
       const toTable = await tx.diningTable.findUnique({
-        where: { id: toTableId },
+        where: { id: toTableId, deletedAt: null },
       });
 
       if (!toTable) {
@@ -1340,15 +1356,18 @@ export class OrdersService {
       const claimedDestinationTable = await tx.diningTable.updateMany({
         where: {
           id: toTableId,
+          deletedAt: null,
           status: TableStatus.EMPTY,
+          reservations: { none: reservationCheckInWindow(new Date()) },
         },
         data: { status: TableStatus.OCCUPIED },
       });
 
       if (claimedDestinationTable.count !== 1) {
-        throw new ConflictException(
-          `Target table '${toTable.name}' was changed by another operation. Please refresh and try again.`,
-        );
+        throw new ConflictException({
+          code: 'DINING_TABLE_UNAVAILABLE',
+          message: `Table '${toTable.name}' is occupied or held for a reservation.`,
+        });
       }
 
       const sessionUpdate = await tx.orderSession.updateMany({
@@ -1369,6 +1388,17 @@ export class OrdersService {
       await tx.diningTable.updateMany({
         where: { id: fromTableId, status: TableStatus.OCCUPIED },
         data: { status: TableStatus.EMPTY },
+      });
+
+      const movedItems = await tx.orderItem.findMany({
+        where: { orderSessionId: activeSession.id },
+        select: { id: true },
+      });
+      await this.printing.moveKitchenItems(tx, {
+        employeeId,
+        destinationSessionId: activeSession.id,
+        destinationTableName: toTable.name,
+        orderItemIds: movedItems.map(({ id }) => id),
       });
 
       await tx.actionLog.create({
@@ -1424,6 +1454,7 @@ export class OrdersService {
           sessionStatus: SessionStatus.ACTIVE,
         },
         include: {
+          table: { select: { name: true } },
           orderItems: {
             select: {
               isPaid: true,
@@ -1448,6 +1479,7 @@ export class OrdersService {
         include: {
           orderItems: {
             select: {
+              id: true,
               isPaid: true,
               invoiceId: true,
             },
@@ -1471,6 +1503,9 @@ export class OrdersService {
         involvedItems,
         'Cannot merge tables when any involved session contains paid or invoiced items.',
       );
+      if (!targetSession.table) {
+        throw new ConflictException('Destination table no longer exists.');
+      }
 
       await tx.orderItem.updateMany({
         where: {
@@ -1498,6 +1533,15 @@ export class OrdersService {
       await tx.diningTable.updateMany({
         where: { id: { in: uniqueSourceTableIds } },
         data: { status: TableStatus.EMPTY },
+      });
+
+      await this.printing.moveKitchenItems(tx, {
+        employeeId,
+        destinationSessionId: targetSession.id,
+        destinationTableName: targetSession.table.name,
+        orderItemIds: sourceSessions.flatMap((session) =>
+          session.orderItems.map(({ id }) => id),
+        ),
       });
 
       await tx.actionLog.create({
@@ -1561,7 +1605,7 @@ export class OrdersService {
     const result = await this.runSerializableTransaction(async (tx) => {
       await assertActiveEmployee(tx, employeeId);
       const destTable = await tx.diningTable.findUnique({
-        where: { id: destinationTableId },
+        where: { id: destinationTableId, deletedAt: null },
       });
 
       if (!destTable) {
@@ -1667,15 +1711,18 @@ export class OrdersService {
       const claimedDestinationTable = await tx.diningTable.updateMany({
         where: {
           id: destinationTableId,
+          deletedAt: null,
           status: TableStatus.EMPTY,
+          reservations: { none: reservationCheckInWindow(new Date()) },
         },
         data: { status: TableStatus.OCCUPIED },
       });
 
       if (claimedDestinationTable.count !== 1) {
-        throw new ConflictException(
-          'Destination table was changed by another operation. Please refresh and try again.',
-        );
+        throw new ConflictException({
+          code: 'DINING_TABLE_UNAVAILABLE',
+          message: 'Destination table is occupied or held for a reservation.',
+        });
       }
 
       const newDestSession = await tx.orderSession.create({
@@ -1688,6 +1735,7 @@ export class OrdersService {
       });
 
       const printMoves: KitchenPrintSplit['moves'] = [];
+      const wholeItemIds: string[] = [];
       for (const payloadItem of itemsToMove) {
         const dbItem = dbItemsById.get(payloadItem.orderItemId);
 
@@ -1711,6 +1759,7 @@ export class OrdersService {
               `Item ${dbItem.id} was changed by another operation. Please refresh and try again.`,
             );
           }
+          wholeItemIds.push(dbItem.id);
         } else {
           const quantityUpdate = await tx.orderItem.updateMany({
             where: {
@@ -1796,6 +1845,12 @@ export class OrdersService {
         destinationSessionId: newDestSession.id,
         destinationTableName: destTable.name,
         moves: printMoves,
+      });
+      await this.printing.moveKitchenItems(tx, {
+        employeeId,
+        destinationSessionId: newDestSession.id,
+        destinationTableName: destTable.name,
+        orderItemIds: wholeItemIds,
       });
       await tx.actionLog.create({
         data: {

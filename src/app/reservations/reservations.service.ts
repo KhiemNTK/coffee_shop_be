@@ -13,12 +13,14 @@ import {
   Prisma,
   ReservationRequestStatus,
   ReservationStatus,
+  TableStatus,
 } from '@prisma/client';
 import {
   PRISMA_SERVICE_TOKEN,
   type ExtendedPrismaClient,
 } from '../../common/prisma/prisma.service';
 import { assertActiveEmployee } from '../../common/prisma/employee.util';
+import { runSerializableTransaction } from '../../common/prisma/transaction.util';
 import type { ExtendedPrismaTransactionClient } from '../../common/types';
 import { PaginationUtilService } from '../../common/utils/pagination-util/pagination-util.service';
 import { OrdersService } from '../orders/orders.service';
@@ -26,6 +28,7 @@ import { TurnstileService } from '../auth/turnstile.service';
 import {
   RESERVATION_NO_SHOW_GRACE_MS,
   RESERVATION_NO_SHOW_SCAN_INTERVAL_MS,
+  isReservationWithinCheckInWindow,
 } from '../../common/consts/reservation';
 import {
   ApproveReservationRequestDto,
@@ -76,6 +79,9 @@ export class ReservationsService
     this.assertValidWindow(query.startsAt, query.endsAt, false);
     const where: Prisma.DiningTableWhereInput = {
       deletedAt: null,
+      ...(isReservationWithinCheckInWindow(query.startsAt) && {
+        status: TableStatus.EMPTY,
+      }),
       ...(query.tableId ? { id: query.tableId } : {}),
       ...(query.keyword
         ? { name: { contains: query.keyword, mode: 'insensitive' } }
@@ -289,7 +295,7 @@ export class ReservationsService
     { tableId }: ApproveReservationRequestDto,
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await runSerializableTransaction(this.prisma, async (tx) => {
         await assertActiveEmployee(tx, employeeId);
         const request = await tx.reservationRequest.findUnique({
           where: { id },
@@ -299,7 +305,7 @@ export class ReservationsService
           throw new ConflictException('Request has already been reviewed.');
         }
         this.assertValidWindow(request.startsAt, request.endsAt, true);
-        await this.assertActiveTable(tx, tableId);
+        await this.assertActiveTable(tx, tableId, request.startsAt);
 
         const claimed = await tx.reservationRequest.updateMany({
           where: { id, status: ReservationRequestStatus.PENDING },
@@ -378,9 +384,9 @@ export class ReservationsService
     this.assertValidWindow(dto.startsAt, dto.endsAt, true);
 
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await runSerializableTransaction(this.prisma, async (tx) => {
         await assertActiveEmployee(tx, employeeId);
-        await this.assertActiveTable(tx, dto.tableId);
+        await this.assertActiveTable(tx, dto.tableId, dto.startsAt);
 
         const reservation = await tx.reservation.create({
           data: { ...dto, employeeId },
@@ -440,7 +446,7 @@ export class ReservationsService
   async update(id: number, employeeId: string, dto: UpdateReservationDto) {
     const { expectedUpdatedAt, ...changes } = dto;
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await runSerializableTransaction(this.prisma, async (tx) => {
         await assertActiveEmployee(tx, employeeId);
         const existing = await tx.reservation.findUnique({ where: { id } });
         if (!existing) {
@@ -456,8 +462,16 @@ export class ReservationsService
         const endsAt = dto.endsAt ?? existing.endsAt;
         this.assertValidWindow(startsAt, endsAt, false);
 
-        if (dto.tableId && dto.tableId !== existing.tableId) {
-          await this.assertActiveTable(tx, dto.tableId);
+        if (
+          (dto.tableId && dto.tableId !== existing.tableId) ||
+          (dto.startsAt &&
+            dto.startsAt.getTime() !== existing.startsAt.getTime())
+        ) {
+          await this.assertActiveTable(
+            tx,
+            dto.tableId ?? existing.tableId,
+            startsAt,
+          );
         }
 
         const updated = await tx.reservation.updateMany({
@@ -629,13 +643,24 @@ export class ReservationsService
   private async assertActiveTable(
     tx: ExtendedPrismaTransactionClient,
     tableId: string,
+    startsAt: Date,
   ) {
     const table = await tx.diningTable.findFirst({
       where: { id: tableId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!table) {
       throw new NotFoundException(`Dining table with ID ${tableId} not found.`);
+    }
+    if (
+      isReservationWithinCheckInWindow(startsAt) &&
+      table.status === TableStatus.OCCUPIED
+    ) {
+      throw new ConflictException({
+        code: 'DINING_TABLE_UNAVAILABLE',
+        message:
+          'The table is occupied during the reservation check-in window.',
+      });
     }
   }
 

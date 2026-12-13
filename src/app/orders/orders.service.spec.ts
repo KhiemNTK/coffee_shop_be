@@ -39,7 +39,11 @@ describe('OrdersService', () => {
   };
   let cashierShiftLedger: { findOpenShiftId: jest.Mock };
   let kitchenRouting: { createTickets: jest.Mock };
-  let printing: { cancelKitchenItems: jest.Mock; splitKitchenItems: jest.Mock };
+  let printing: {
+    cancelKitchenItems: jest.Mock;
+    splitKitchenItems: jest.Mock;
+    moveKitchenItems: jest.Mock;
+  };
 
   describe('completeSession', () => {
     beforeEach(() => {
@@ -207,7 +211,11 @@ describe('OrdersService', () => {
     kitchenRouting = {
       createTickets: jest.fn().mockResolvedValue([]),
     };
-    printing = { cancelKitchenItems: jest.fn(), splitKitchenItems: jest.fn() };
+    printing = {
+      cancelKitchenItems: jest.fn(),
+      splitKitchenItems: jest.fn(),
+      moveKitchenItems: jest.fn(),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [

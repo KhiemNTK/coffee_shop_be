@@ -1,4 +1,4 @@
-import { TableStatus } from '@prisma/client';
+import { ReservationStatus, TableStatus } from '@prisma/client';
 import { ConflictException } from '@nestjs/common';
 import type { ExtendedPrismaClient } from '../../common/prisma/prisma.service';
 import { DiningTablesService } from './dining-tables.service';
@@ -13,6 +13,8 @@ describe('DiningTablesService', () => {
   };
   const service = new DiningTablesService({
     diningTable,
+    $transaction: (operation: (tx: unknown) => unknown) =>
+      operation({ diningTable }),
   } as unknown as ExtendedPrismaClient);
 
   beforeEach(() => {
@@ -64,6 +66,14 @@ describe('DiningTablesService', () => {
         deletedAt: null,
         status: TableStatus.EMPTY,
         orderSessions: { none: { sessionStatus: 'ACTIVE' } },
+        reservations: {
+          none: {
+            status: {
+              in: [ReservationStatus.PENDING, ReservationStatus.ARRIVED],
+            },
+            endsAt: { gt: expect.any(Date) },
+          },
+        },
       },
       data: { deletedAt: expect.any(Date) },
     });
@@ -80,5 +90,43 @@ describe('DiningTablesService', () => {
       ConflictException,
     );
     expect(diningTable.update).not.toHaveBeenCalled();
+  });
+
+  it('shows an upcoming check-in as reserved while keeping an occupied table occupied', async () => {
+    diningTable.findMany.mockResolvedValue([
+      {
+        id: 'empty',
+        status: TableStatus.EMPTY,
+        reservations: [{ id: 1 }],
+        orderSessions: [],
+      },
+      {
+        id: 'occupied',
+        status: TableStatus.OCCUPIED,
+        reservations: [{ id: 2 }],
+        orderSessions: [
+          {
+            id: 'session',
+            orderItems: [
+              {
+                id: 'item',
+                quantity: 1,
+                serveStatus: 'SERVED',
+                isPaid: false,
+                invoiceId: 'invoice',
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    const [reserved, occupied] = await service.getTables();
+    expect(reserved.status).toBe(TableStatus.RESERVED);
+    expect(occupied.status).toBe(TableStatus.OCCUPIED);
+    expect(occupied.orderSessions[0].mergeBlocked).toBe(true);
+    expect(occupied.orderSessions[0].orderItems[0]).not.toHaveProperty(
+      'invoiceId',
+    );
   });
 });

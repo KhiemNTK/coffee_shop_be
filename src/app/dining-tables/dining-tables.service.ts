@@ -6,7 +6,9 @@ import {
   Inject,
   Logger,
 } from '@nestjs/common';
-import { TableStatus, SessionStatus } from '@prisma/client';
+import { ReservationStatus, TableStatus, SessionStatus } from '@prisma/client';
+import { reservationCheckInWindow } from '../../common/consts/reservation';
+import { runSerializableTransaction } from '../../common/prisma/transaction.util';
 import {
   PRISMA_SERVICE_TOKEN,
   type ExtendedPrismaClient,
@@ -85,44 +87,61 @@ export class DiningTablesService {
   }
 
   async deleteTable(id: string) {
-    const table = await this.prisma.diningTable.findFirst({
-      where: { id, deletedAt: null },
-    });
+    return runSerializableTransaction(this.prisma, async (tx) => {
+      const table = await tx.diningTable.findFirst({
+        where: { id, deletedAt: null },
+      });
 
-    if (!table) {
-      throw new NotFoundException(`Dining table with ID ${id} not found.`);
-    }
+      if (!table) {
+        throw new NotFoundException(`Dining table with ID ${id} not found.`);
+      }
 
-    if (table.status !== TableStatus.EMPTY) {
-      throw new BadRequestException(
-        `Cannot delete table '${table.name}' because its current status is ${table.status}. Please finalize operations or clear the table first.`,
+      if (table.status !== TableStatus.EMPTY) {
+        throw new BadRequestException(
+          `Cannot delete table '${table.name}' because its current status is ${table.status}. Please finalize operations or clear the table first.`,
+        );
+      }
+
+      const deleted = await tx.diningTable.updateMany({
+        where: {
+          id,
+          deletedAt: null,
+          status: TableStatus.EMPTY,
+          orderSessions: { none: { sessionStatus: SessionStatus.ACTIVE } },
+          reservations: {
+            none: {
+              status: {
+                in: [ReservationStatus.PENDING, ReservationStatus.ARRIVED],
+              },
+              endsAt: { gt: new Date() },
+            },
+          },
+        },
+        data: { deletedAt: new Date() },
+      });
+      if (deleted.count !== 1)
+        throw new ConflictException({
+          code: 'DINING_TABLE_DELETE_BLOCKED',
+          message:
+            'The table changed, has an active session, or has an upcoming reservation.',
+        });
+
+      this.logger.log(
+        `Table '${table.name}' (${id}) has been successfully soft-deleted.`,
       );
-    }
-
-    const deleted = await this.prisma.diningTable.updateMany({
-      where: {
-        id,
-        deletedAt: null,
-        status: TableStatus.EMPTY,
-        orderSessions: { none: { sessionStatus: SessionStatus.ACTIVE } },
-      },
-      data: { deletedAt: new Date() },
+      return { success: true, message: 'Table successfully deleted.' };
     });
-    if (deleted.count !== 1)
-      throw new ConflictException(
-        'Table changed or has an active session. Refresh before deleting.',
-      );
-
-    this.logger.log(
-      `Table '${table.name}' (${id}) has been successfully soft-deleted.`,
-    );
-    return { success: true, message: 'Table successfully deleted.' };
   }
 
   async getTables() {
-    return this.prisma.diningTable.findMany({
+    const tables = await this.prisma.diningTable.findMany({
       where: { deletedAt: null },
       include: {
+        reservations: {
+          where: reservationCheckInWindow(new Date()),
+          take: 1,
+          select: { id: true },
+        },
         orderSessions: {
           where: { sessionStatus: SessionStatus.ACTIVE },
           take: 1,
@@ -137,6 +156,7 @@ export class DiningTablesService {
                 quantity: true,
                 serveStatus: true,
                 isPaid: true,
+                invoiceId: true,
               },
             },
           },
@@ -144,5 +164,24 @@ export class DiningTablesService {
       },
       orderBy: { name: 'asc' },
     });
+    return tables.map(({ reservations, ...table }) => ({
+      ...table,
+      status:
+        table.status === TableStatus.EMPTY && reservations.length
+          ? TableStatus.RESERVED
+          : table.status,
+      orderSessions: table.orderSessions.map(({ orderItems, ...session }) => ({
+        ...session,
+        mergeBlocked: orderItems.some(
+          (item) => item.isPaid || item.invoiceId !== null,
+        ),
+        orderItems: orderItems.map(({ id, quantity, serveStatus, isPaid }) => ({
+          id,
+          quantity,
+          serveStatus,
+          isPaid,
+        })),
+      })),
+    }));
   }
 }
