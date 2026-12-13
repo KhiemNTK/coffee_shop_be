@@ -20,8 +20,11 @@ import { OrderPolicyService } from '../src/app/orders/order-policy.service';
 import { OutboxService } from '../src/app/durable/outbox.service';
 import { OutboxDispatcherService } from '../src/app/durable/outbox-dispatcher.service';
 import { DomainEventBusService } from '../src/app/durable/domain-event-bus.service';
+import { IdempotencyService } from '../src/app/durable/idempotency.service';
 import { PaymentsService } from '../src/app/payments/payments.service';
+import { PrintingService } from '../src/app/printing/printing.service';
 import { AuthorizationService } from '../src/app/authorization/authorization.service';
+import type { ExtendedPrismaTransactionClient } from '../src/common/types';
 import { PaginationUtilService } from '../src/common/utils/pagination-util/pagination-util.service';
 
 describe('Audit hardening (isolated PostgreSQL)', () => {
@@ -73,6 +76,7 @@ describe('Audit hardening (isolated PostgreSQL)', () => {
       },
     });
     employeeId = employee.id;
+    const idempotency = new IdempotencyService(prisma);
     orders = new OrdersService(
       prisma,
       outbox,
@@ -82,8 +86,8 @@ describe('Audit hardening (isolated PostgreSQL)', () => {
       {} as never,
       pagination,
       new TakeawayService(prisma, pagination, config),
-      {} as never,
-      {} as never,
+      idempotency,
+      new PrintingService(prisma, pagination, idempotency, {} as never),
     );
   }, 60_000);
 
@@ -128,12 +132,15 @@ describe('Audit hardening (isolated PostgreSQL)', () => {
         ),
       ),
     );
-    expect(
-      results.filter((result) => result.status === 'fulfilled'),
-    ).toHaveLength(1);
-    expect(
-      results.filter((result) => result.status === 'rejected'),
-    ).toHaveLength(1);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: 'fulfilled' }),
+        expect.objectContaining({
+          status: 'rejected',
+          reason: expect.any(ConflictException),
+        }),
+      ]),
+    );
     const current = await prisma.orderSession.create({
       data: { tableId: tables[0].id, employeeId },
     });
@@ -216,11 +223,21 @@ describe('Audit hardening (isolated PostgreSQL)', () => {
       data: { status: TableStatus.OCCUPIED },
     });
     const tables = new DiningTablesService({
-      diningTable: {
-        findFirst: () => Promise.resolve(snapshot),
-        updateMany: (args: Prisma.DiningTableUpdateManyArgs) =>
-          prisma.diningTable.updateMany(args),
-      },
+      $transaction: (
+        operation: (tx: ExtendedPrismaTransactionClient) => Promise<unknown>,
+        options: { isolationLevel?: Prisma.TransactionIsolationLevel },
+      ) =>
+        prisma.$transaction(
+          (tx) =>
+            operation({
+              diningTable: {
+                findFirst: () => Promise.resolve(snapshot),
+                updateMany: (args: Prisma.DiningTableUpdateManyArgs) =>
+                  tx.diningTable.updateMany(args),
+              },
+            } as unknown as ExtendedPrismaTransactionClient),
+          options,
+        ),
     } as never);
     await expect(tables.deleteTable(snapshot.id)).rejects.toBeInstanceOf(
       ConflictException,
