@@ -59,6 +59,12 @@ export class GetMenuItemsDto extends createZodDto(
 
 export class GetPublicMenuItemsDto extends createZodDto(
   GetMenuItemsDto.schema.extend({
+    ids: z
+      .string()
+      .max(3699)
+      .transform((value) => value.split(','))
+      .pipe(z.array(z.uuid()).min(1).max(100))
+      .optional(),
     sortBy: z.enum(['name', 'price']).default('name'),
     sortOrder: z.enum(['asc', 'desc']).default('asc'),
   }),

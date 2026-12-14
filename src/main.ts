@@ -10,6 +10,7 @@ import { OutboxDispatcherService } from './app/durable/outbox-dispatcher.service
 import { registerHttpDrain } from './common/lifecycle/http-drain';
 import { HealthService } from './app/health/health.service';
 import { KitchenRealtimeService } from './app/kitchen/kitchen-realtime.service';
+import { MenuService } from './app/menu/menu.service';
 
 export async function bootstrap(cleanup?: () => Promise<void>) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -33,6 +34,7 @@ export async function bootstrap(cleanup?: () => Promise<void>) {
       app.get(HealthService).beginShutdown();
       const drained = drainHttp();
       app.get(KitchenRealtimeService).closeStreams();
+      app.get(MenuService).closePublicStreams();
       await drained;
       // Keep event consumers and their dependencies alive until the worker stops.
       await app.get(OutboxDispatcherService).onModuleDestroy();

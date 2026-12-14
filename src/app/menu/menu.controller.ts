@@ -3,11 +3,13 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   Patch,
   Post,
   Put,
   Query,
+  Sse,
   UploadedFile,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -79,15 +81,23 @@ export class MenuController {
   }
 
   @Get('public/categories')
+  @Header('Cache-Control', 'no-store')
   @SkipAuth()
   getPublicCategories() {
     return this.menuService.getPublicCategories();
   }
 
   @Get('public/items')
+  @Header('Cache-Control', 'no-store')
   @SkipAuth()
   getPublicItems(@Query() query: GetPublicMenuItemsDto) {
     return this.menuService.getPublicItems(query);
+  }
+
+  @Sse('public/events')
+  @SkipAuth()
+  publicChanges() {
+    return this.menuService.publicChanges();
   }
 
   @Post('categories')

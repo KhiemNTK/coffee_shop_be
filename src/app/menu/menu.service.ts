@@ -4,9 +4,19 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  type MessageEvent,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { Prisma, ServeStatus, SessionStatus } from '@prisma/client';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  BehaviorSubject,
+  interval,
+  map,
+  merge,
+  ReplaySubject,
+  takeUntil,
+} from 'rxjs';
 import {
   PRISMA_SERVICE_TOKEN,
   type ExtendedPrismaClient,
@@ -94,7 +104,36 @@ function assertConfigurationRevision(expected: string, config: unknown) {
 }
 
 @Injectable()
-export class MenuService {
+export class MenuService implements OnModuleDestroy {
+  private readonly publicRevision = new BehaviorSubject(randomUUID());
+  private readonly publicStreamsClosed = new ReplaySubject<void>(1);
+
+  publicChanges() {
+    return merge(
+      this.publicRevision.pipe(
+        map(
+          (revision): MessageEvent => ({
+            type: 'menu.changed',
+            data: revision,
+          }),
+        ),
+      ),
+      interval(15_000).pipe(
+        map((): MessageEvent => ({ type: 'menu.heartbeat', data: {} })),
+      ),
+    ).pipe(takeUntil(this.publicStreamsClosed));
+  }
+
+  closePublicStreams() {
+    this.publicStreamsClosed.next();
+    this.publicStreamsClosed.complete();
+  }
+
+  onModuleDestroy() {
+    this.closePublicStreams();
+    this.publicRevision.complete();
+  }
+
   constructor(
     @Inject(PRISMA_SERVICE_TOKEN)
     private readonly prisma: ExtendedPrismaClient,
@@ -323,6 +362,7 @@ export class MenuService {
   async getPublicItems(query: GetPublicMenuItemsDto) {
     const where: Prisma.MenuItemWhereInput = {
       ...PUBLIC_MENU_WHERE,
+      ...(query.ids ? { id: { in: query.ids } } : {}),
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
       ...(query.keyword
         ? {
@@ -915,9 +955,11 @@ export class MenuService {
     callback: (tx: ExtendedPrismaTransactionClient) => Promise<T>,
     retryUniqueViolations = false,
   ): Promise<T> {
-    return runSerializableTransaction(this.prisma, callback, {
+    const result = await runSerializableTransaction(this.prisma, callback, {
       loggerContext: MenuService.name,
       retryUniqueViolations,
     });
+    this.publicRevision.next(randomUUID());
+    return result;
   }
 }

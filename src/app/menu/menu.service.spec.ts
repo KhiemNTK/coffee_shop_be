@@ -78,6 +78,42 @@ describe('MenuService', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  it('publishes a public revision only after a menu transaction commits', async () => {
+    const received = jest.fn();
+    const subscription = service.publicChanges().subscribe(received);
+    try {
+      prisma.$transaction.mockImplementationOnce(async (callback) => {
+        const result = await callback(tx);
+        expect(received).toHaveBeenCalledTimes(1);
+        return result;
+      });
+      tx.menuItem.update.mockResolvedValue({
+        ...activeItem,
+        isAvailable: false,
+      });
+      await service.updateItemAvailability(activeItem.id, 'employee-id', {
+        isAvailable: false,
+      });
+      expect(received).toHaveBeenCalledTimes(2);
+      expect(received.mock.calls[1][0]).toMatchObject({ type: 'menu.changed' });
+      expect(received.mock.calls[1][0].data).not.toBe(
+        received.mock.calls[0][0].data,
+      );
+
+      prisma.$transaction.mockRejectedValueOnce(
+        new Error('transaction failed'),
+      );
+      await expect(
+        service.updateItemAvailability(activeItem.id, 'employee-id', {
+          isAvailable: false,
+        }),
+      ).rejects.toThrow('transaction failed');
+      expect(received).toHaveBeenCalledTimes(2);
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
+
   async function recipeRevision(
     ingredients: Array<{
       inventoryItemId: string;
