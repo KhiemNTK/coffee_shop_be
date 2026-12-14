@@ -35,7 +35,7 @@ export class PaymentProviderFactory {
     }
   }
 
-  createPaymentUrl(
+  async createPaymentLink(
     provider: PaymentProvider,
     input: {
       paymentAttemptId: string;
@@ -49,11 +49,12 @@ export class PaymentProviderFactory {
       bankCode?: string;
     },
   ) {
-    if (provider === PaymentProvider.MOMO) {
-      return this.momo.createPaymentUrl(input);
-    }
     if (provider === PaymentProvider.PAYOS)
-      return this.payos.createPaymentUrl(input);
-    return this.vnpay.createPaymentUrl(input);
+      return this.payos.createPaymentLink(input);
+    const paymentUrl =
+      provider === PaymentProvider.MOMO
+        ? await this.momo.createPaymentUrl(input)
+        : this.vnpay.createPaymentUrl(input);
+    return { paymentUrl, paymentQrPayload: null };
   }
 }

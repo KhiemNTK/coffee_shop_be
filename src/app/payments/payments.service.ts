@@ -290,6 +290,7 @@ export class PaymentsService {
       attempts.map((attempt) => ({
         ...attempt,
         paymentUrl: null,
+        paymentQrPayload: null,
         providerPaymentLinkId: null,
       })),
     );
@@ -303,7 +304,12 @@ export class PaymentsService {
     if (!attempt) {
       throw new NotFoundException(`Payment attempt with ID ${id} not found.`);
     }
-    return { ...attempt, paymentUrl: null, providerPaymentLinkId: null };
+    return {
+      ...attempt,
+      paymentUrl: null,
+      paymentQrPayload: null,
+      providerPaymentLinkId: null,
+    };
   }
 
   async recoverPaymentLink(id: string) {
@@ -872,6 +878,7 @@ export class PaymentsService {
         completedAt,
         nextReconcileAt: completedAt,
         paymentUrl: null,
+        paymentQrPayload: null,
       };
     }
     return this.presentAttempt(attempt, ipAddress, dto);
@@ -887,49 +894,63 @@ export class PaymentsService {
       attempt.expiresAt <= new Date() ||
       attempt.invoice.paymentStatus !== PaymentStatus.UNPAID
     )
-      return { ...attempt, paymentUrl: null };
+      return { ...attempt, paymentUrl: null, paymentQrPayload: null };
     if (attempt.paymentUrl) return attempt;
-    const paymentUrl = await this.providers.createPaymentUrl(attempt.provider, {
-      paymentAttemptId: attempt.id,
-      amount: attempt.amount,
-      invoiceNumber: attempt.invoice.invoiceNumber,
-      merchantReference: attempt.merchantReference,
-      ipAddress,
-      expiresAt: attempt.expiresAt,
-      providerCreatedAt: attempt.providerCreatedAt,
-      locale: dto.locale,
-      bankCode: dto.bankCode,
-    });
+    const { paymentUrl, paymentQrPayload } =
+      await this.providers.createPaymentLink(attempt.provider, {
+        paymentAttemptId: attempt.id,
+        amount: attempt.amount,
+        invoiceNumber: attempt.invoice.invoiceNumber,
+        merchantReference: attempt.merchantReference,
+        ipAddress,
+        expiresAt: attempt.expiresAt,
+        providerCreatedAt: attempt.providerCreatedAt,
+        locale: dto.locale,
+        bankCode: dto.bankCode,
+      });
     const linkData = {
       paymentUrl,
       ...(attempt.provider === PaymentProvider.PAYOS
-        ? { providerPaymentLinkId: this.payos.paymentLinkId(paymentUrl) }
+        ? {
+            providerPaymentLinkId: this.payos.paymentLinkId(paymentUrl),
+            paymentQrPayload,
+          }
         : {}),
     };
+    const activeWhere = {
+      id: attempt.id,
+      status: PaymentAttemptStatus.PENDING,
+      expiresAt: { gt: new Date() },
+      invoice: { paymentStatus: PaymentStatus.UNPAID },
+    } satisfies Prisma.PaymentAttemptWhereInput;
     const persisted = await this.prisma.paymentAttempt.updateMany({
-      where: {
-        id: attempt.id,
-        status: PaymentAttemptStatus.PENDING,
-        expiresAt: { gt: new Date() },
-        paymentUrl: null,
-        invoice: { paymentStatus: PaymentStatus.UNPAID },
-      },
+      where: { ...activeWhere, paymentUrl: null },
       data: linkData,
     });
     if (persisted.count === 1) return { ...attempt, ...linkData };
+    if (linkData.providerPaymentLinkId && paymentQrPayload) {
+      // A concurrent recovery can save the checkout URL before the signed QR arrives.
+      await this.prisma.paymentAttempt.updateMany({
+        where: {
+          ...activeWhere,
+          expiresAt: { gt: new Date() },
+          providerPaymentLinkId: linkData.providerPaymentLinkId,
+          paymentQrPayload: null,
+        },
+        data: { paymentQrPayload },
+      });
+    }
     const current = await this.prisma.paymentAttempt.findUniqueOrThrow({
       where: { id: attempt.id },
       include: PAYMENT_ATTEMPT_INCLUDE,
     });
-    return {
-      ...current,
-      paymentUrl:
-        current.status === PaymentAttemptStatus.PENDING &&
-        current.expiresAt > new Date() &&
-        current.invoice.paymentStatus === PaymentStatus.UNPAID
-          ? current.paymentUrl
-          : null,
-    };
+    const linkActive =
+      current.status === PaymentAttemptStatus.PENDING &&
+      current.expiresAt > new Date() &&
+      current.invoice.paymentStatus === PaymentStatus.UNPAID;
+    return linkActive
+      ? current
+      : { ...current, paymentUrl: null, paymentQrPayload: null };
   }
 
   private assertIdempotentReplay(

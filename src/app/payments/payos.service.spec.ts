@@ -36,6 +36,7 @@ describe('PayosService with the official SDK', () => {
     currency: 'VND',
     status: 'PENDING',
     checkoutUrl: `https://pay.payos.vn/web/${linkId}`,
+    qrCode: '0002010102125907FIXTURE6304ABCD',
   };
   const link = {
     id: linkId,
@@ -106,9 +107,10 @@ describe('PayosService with the official SDK', () => {
       .spyOn(globalThis, 'fetch')
       .mockImplementation(() => signedResponse(createResponse));
     const service = new PayosService(config);
-    expect(await service.createPaymentUrl(input)).toBe(
-      createResponse.checkoutUrl,
-    );
+    expect(await service.createPaymentLink(input)).toEqual({
+      paymentUrl: createResponse.checkoutUrl,
+      paymentQrPayload: createResponse.qrCode,
+    });
     const body = fetchSpy.mock.calls[0][1]?.body;
     if (typeof body !== 'string')
       throw new Error('Expected a JSON request body');
@@ -141,9 +143,10 @@ describe('PayosService with the official SDK', () => {
           Response.json({ code: '201', desc: 'already exists' }),
         );
       fetchSpy.mockImplementationOnce(() => signedResponse(link));
-      expect(await new PayosService(config).createPaymentUrl(input)).toBe(
-        createResponse.checkoutUrl,
-      );
+      expect(await new PayosService(config).createPaymentLink(input)).toEqual({
+        paymentUrl: createResponse.checkoutUrl,
+        paymentQrPayload: null,
+      });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy.mock.calls[1][0]).toBe(
         `https://api-merchant.payos.vn/v2/payment-requests/${orderCode}`,

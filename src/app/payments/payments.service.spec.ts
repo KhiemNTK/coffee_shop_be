@@ -77,7 +77,13 @@ describe('PaymentsService', () => {
     vnpay as unknown as VnpayService,
     {
       get: jest.fn(() => vnpay),
-      createPaymentUrl: jest.fn(() => 'https://sandbox/payment'),
+      createPaymentLink: jest.fn((provider: PaymentProvider) => ({
+        paymentUrl: 'https://sandbox/payment',
+        paymentQrPayload:
+          provider === PaymentProvider.PAYOS
+            ? '0002010102125907FIXTURE6304ABCD'
+            : null,
+      })),
     } as unknown as PaymentProviderFactory,
     momo as unknown as MomoService,
     payos as unknown as PayosService,
@@ -184,11 +190,13 @@ describe('PaymentsService', () => {
       ...attempt,
       provider: PaymentProvider.PAYOS,
       paymentUrl: `https://pay.payos.vn/web/${'a'.repeat(32)}`,
+      paymentQrPayload: '0002010102125907FIXTURE6304ABCD',
       providerPaymentLinkId: 'a'.repeat(32),
     });
     expect(await service.findAttempt(attempt.id)).toEqual(
       expect.objectContaining({
         paymentUrl: null,
+        paymentQrPayload: null,
         providerPaymentLinkId: null,
       }),
     );
@@ -220,6 +228,7 @@ describe('PaymentsService', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           providerPaymentLinkId: 'a'.repeat(32),
+          paymentQrPayload: '0002010102125907FIXTURE6304ABCD',
         }),
       }),
     );

@@ -47,7 +47,12 @@ const CreateLinkSchema = z.object({
   currency: z.literal('VND'),
   status: StatusSchema,
   checkoutUrl: z.url(),
+  qrCode: z.unknown().optional(),
 });
+const VietQrPayloadSchema = z
+  .string()
+  .max(1024)
+  .regex(/^000201[^\p{Cc}]*6304[0-9a-f]{4}$/iu);
 
 @Injectable()
 export class PayosService {
@@ -80,7 +85,7 @@ export class PayosService {
     return amount.toNumber();
   }
 
-  async createPaymentUrl(input: PayosPaymentUrlInput) {
+  async createPaymentLink(input: PayosPaymentUrlInput) {
     const client = this.sdk();
     const orderCode = this.orderCode(input.merchantReference);
     const amount = this.assertAmount(input.amount);
@@ -111,7 +116,10 @@ export class PayosService {
         throw new BadGatewayException(
           'payOS link is unavailable; reconcile the existing attempt.',
         );
-      return `https://pay.payos.vn/web/${existing.id}`;
+      return {
+        paymentUrl: `https://pay.payos.vn/web/${existing.id}`,
+        paymentQrPayload: null,
+      };
     }
     const parsed = CreateLinkSchema.safeParse(response);
     if (
@@ -127,7 +135,11 @@ export class PayosService {
       throw new BadGatewayException(
         'payOS checkout URL does not match the payment link.',
       );
-    return parsed.data.checkoutUrl;
+    return {
+      paymentUrl: parsed.data.checkoutUrl,
+      paymentQrPayload:
+        VietQrPayloadSchema.safeParse(parsed.data.qrCode).data ?? null,
+    };
   }
 
   async queryTransaction(merchantReference: string) {

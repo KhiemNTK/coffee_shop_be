@@ -1676,6 +1676,7 @@ model PaymentAttempt {
   idempotencyKey           String
   requestHash              String
   paymentUrl               String?              @db.Text
+  paymentQrPayload         String?              @db.Text
   providerPaymentLinkId    String?              @db.VarChar(32)
   providerTransactionNo    String?
   failureCode              String?

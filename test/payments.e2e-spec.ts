@@ -498,6 +498,7 @@ describe('VNPay payment lifecycle (e2e)', () => {
         logLevel: 'off',
       });
       const linkId = randomUUID().replaceAll('-', '');
+      const qrPayload = '0002010102125907FIXTURE6304ABCD';
       let orderCode = 0;
       let returnState: string | null = null;
       let queryCount = 0;
@@ -538,6 +539,7 @@ describe('VNPay payment lifecycle (e2e)', () => {
               currency: 'VND',
               status: 'PENDING',
               checkoutUrl: `https://pay.payos.vn/web/${linkId}`,
+              qrCode: qrPayload,
             });
           }
           queryCount++;
@@ -620,6 +622,12 @@ describe('VNPay payment lifecycle (e2e)', () => {
         ]);
         expect(new Set(attempts.map((attempt) => attempt.id)).size).toBe(1);
         const attempt = attempts[0];
+        expect(await payments.recoverPaymentLink(attempt.id)).toMatchObject({
+          paymentQrPayload: qrPayload,
+        });
+        expect(await payments.findAttempt(attempt.id)).toMatchObject({
+          paymentQrPayload: null,
+        });
         expect(Number.isSafeInteger(Number(attempt.merchantReference))).toBe(
           true,
         );

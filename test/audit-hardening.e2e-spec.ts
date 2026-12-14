@@ -280,7 +280,10 @@ describe('Audit hardening (isolated PostgreSQL)', () => {
       provider as never,
       {
         get: () => provider,
-        createPaymentUrl: provider.createPaymentUrl,
+        createPaymentLink: async () => ({
+          paymentUrl: await provider.createPaymentUrl(),
+          paymentQrPayload: null,
+        }),
       } as never,
       {} as never,
       {} as never,

@@ -133,7 +133,8 @@ export class PaymentReconciliationService
         'This payment attempt is already being reconciled.',
       );
     }
-    return this.queryProvider(id, employeeId);
+    const reconciled = await this.queryProvider(id, employeeId);
+    return reconciled && { ...reconciled, paymentQrPayload: null };
   }
 
   async reconcileDue() {
